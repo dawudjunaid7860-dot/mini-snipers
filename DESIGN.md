@@ -26,20 +26,29 @@ multiplayer the host's mode is authoritative and is sent to guests in the
 lobby and start messages; role changes (infection) sync in the 15Hz state
 broadcast.
 
-## Role roulette
-Home-screen picker: SPIN flips HIDER/SEEKER with an ease-out slowdown and
-lands on a fair 50/50 result (`spinRole` / `spinSequence`, unit-tested for
-distribution and landing). Re-spin any time, or pick manually. The picked
-role is sent as the player's preference; `assignSeekers` honors seeker
-picks first, fills from bots, and as a last resort converts random picks
-so a round always has exactly 2 seekers (even a full lobby of hiders).
+## Home screen + role spinner
+Standing rule (Dawud, 2026-12-11): use AI-generated art for UI in this
+game. The home screen matches his ChatGPT design image: hero banner
+cropped from that exact image (logo, tagline, character, day/night city)
+with the real coin counter laid over the pill baked into the art, giant
+glossy green PLAY button, GAME MODE glass panel (blue Night Hunt, red
+One Shot, purple Infected Night cards; selected card glows), blue CREATE
+ROOM + orange JOIN WITH CODE buttons, grey GUN SHOP / HOW TO PLAY /
+SETTINGS row. All buttons are real HTML/CSS in the same chunky glossy
+style — never a picture of a UI. No emojis anywhere.
 
-## Home screen
-AI-generated day-to-night city backdrop, glass panels, mode cards, role
-roulette, and a live 3D preview: Kenney Mini Character on a podium holding
-the currently equipped Kenney blaster (updates when you equip in the shop),
-slowly rotating. No emojis anywhere in the UI — inline SVG icons, CSS
-shapes and clean text only.
+Flow (Dawud's order): pick game mode on the home screen, press PLAY,
+then a full-screen random spinner reveals HIDER or SEEKER (ease-out
+flips, tick sounds, pop on landing, tap to reveal early), then the round
+starts. Assignment decides the role first so balance is always 4 hiders
+/ 2 seekers; the spinner only reveals it and can never promise a role
+the assignment overrides. Solo: the player's role is a fair 50/50 spin
+and bots fill the rest. Multiplayer: host picks the mode, roles are
+assigned uniformly at random on the host, and every client (host and
+guests) runs the spinner when the match starts. The hide clock includes
+the spinner time, so nobody loses hiding time during the reveal.
+`spinRole` / `spinSequence` / `assignSeekers` in src/modes.ts stay
+unit-tested.
 
 ## City (src/world.ts)
 120x120 play area (bounds 60) on an avenue grid: main cross plus avenues
@@ -64,7 +73,7 @@ line of sight. No rooftop play (no climbing) — ground game only.
   materials (roughness 0.62, sRGB colormaps, anisotropy).
 - Fog 78–215 for depth without hiding gameplay across the bigger city.
 - Small props don't cast shadows; main scene isn't rendered behind the
-  home screen (preview only) to save phone GPU.
+  home screen to save phone GPU.
 
 ## Bots
 Hider bots sprint to hide spots, crouch, peek and shoot back, flee when

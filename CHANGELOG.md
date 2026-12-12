@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-11 — Home screen matches Dawud's design + role spinner flow
+- Home screen rebuilt to match his ChatGPT design image: hero banner cropped from the image itself, real coin counter over the art's pill, giant green PLAY, GAME MODE panel with blue/red/purple mode cards, CREATE ROOM / JOIN WITH CODE, GUN SHOP / HOW TO PLAY / SETTINGS row — all real chunky glossy buttons.
+- New flow: pick mode, press PLAY, full-screen spinner reveals HIDER or SEEKER, then the round starts (also for friend rooms; assignment keeps 4v2 balance, spinner only reveals). Home-screen role roulette and 3D preview retired.
+
 ## 2026-12-11 — AI art cutouts on the home screen
 - AI-generated transparent cutouts (backgrounds removed): sniper rifle hero art under the title and in the gun shop, moon + streetlight by the title, golden coin stack in the coin counter, shop button and results.
 

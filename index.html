@@ -56,66 +56,58 @@
   </button>
 </div>
 
-<!-- Main menu / home screen -->
+<!-- Main menu / home screen (matches Dawud's ChatGPT design) -->
 <div id="menu">
-  <div id="menuShade"></div>
-  <div id="menuShell">
-    <section id="menuMain" class="panel">
-      <div class="titleRow">
-        <svg viewBox="0 0 24 24" class="titleMark" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M12 1v7M12 16v7M1 12h7M16 12h7" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg>
-        <h1>MINI<br/>SNIPERS</h1>
-        <img class="moonLampArt" data-art="moonLamp" alt="" aria-hidden="true" draggable="false" />
-      </div>
-      <p class="tag"><span class="tagDay">Hide by day</span><span class="tagDot"></span><span class="tagNight">Hunt by night</span></p>
-      <img class="heroRifle" data-art="rifle" alt="" aria-hidden="true" draggable="false" />
-
-      <div class="sectionLabel">Game mode</div>
-      <div id="modeRow" role="radiogroup" aria-label="Game mode"></div>
-      <p id="modeDesc"></p>
-
-      <div class="sectionLabel">Your role</div>
-      <div id="roulette">
-        <div id="rouletteWindow"><span id="rouletteText">?</span></div>
-        <div id="rouletteSide">
-          <button id="btnSpin" class="spinBtn">SPIN</button>
-          <div class="pickRow">
-            <span>or pick</span>
-            <button id="pickHider" class="pickBtn hider">Hider</button>
-            <button id="pickSeeker" class="pickBtn seeker">Seeker</button>
-          </div>
-        </div>
-      </div>
-      <p id="roleHint">Spin the picker — it decides if you hide or hunt this round.</p>
-
-      <button id="btnSolo" class="bigBtn">
-        <svg viewBox="0 0 24 24" class="btnIcon" aria-hidden="true"><path d="M6 3l15 9-15 9z" fill="currentColor"/></svg>
-        PLAY vs AI
+  <div id="menuCol">
+    <div id="hero">
+      <img id="heroArt" alt="Mini Snipers — Hide by day. Hunt by night." draggable="false" />
+      <div id="menuCoins" class="coinPill" aria-label="Your coins"></div>
+    </div>
+    <div id="menuBody">
+      <button id="btnSolo" class="playBtn">
+        <svg viewBox="0 0 24 24" class="playIcon" aria-hidden="true"><path d="M7 4l14 8-14 8z" fill="currentColor"/></svg>
+        <span>PLAY</span>
       </button>
-      <div class="friendBox">
-        <button id="btnHost" class="medBtn">Create room for friends</button>
-        <div class="joinRow">
-          <input id="joinCode" maxlength="5" placeholder="CODE" autocomplete="off" />
-          <button id="btnJoin" class="medBtn joinBtn">Join</button>
-        </div>
-        <div id="netStatus"></div>
-      </div>
-      <button id="btnShop" class="medBtn shop"><img class="shopBtnArt" data-art="coins" alt="" aria-hidden="true" draggable="false" />Gun shop</button>
-      <p class="controls">WASD move &nbsp;•&nbsp; Mouse look &nbsp;•&nbsp; Right-click aim &nbsp;•&nbsp; Click shoot &nbsp;•&nbsp; Shift sprint &nbsp;•&nbsp; C crouch &nbsp;•&nbsp; Space jump<br/>On phone: joystick + drag to look + AIM / FIRE buttons</p>
-      <p class="credit">Models: Kenney.nl (CC0) &nbsp;•&nbsp; Menu art: AI generated</p>
-    </section>
 
-    <aside id="menuSide" class="panel">
-      <div id="menuTopRow">
-        <div id="menuCoins" class="coinPill"></div>
-        <div id="menuRecord" class="recordPill"></div>
+      <div class="modePanel">
+        <div class="modePanelTitle"><span class="rule"></span>GAME MODE<span class="rule"></span></div>
+        <div id="modeRow" role="radiogroup" aria-label="Game mode"></div>
+        <p id="modeDesc"></p>
       </div>
-      <div id="previewBox"></div>
-      <div id="previewGun"></div>
-      <div class="howBox">
-        <div class="sectionLabel">How it works</div>
-        <p>Hiders get <b>30 seconds</b> to hide in the sunshine. Then night falls, the streetlights turn on, and the seekers come out with snipers — but hiders have snipers too. Survive till sunrise, or take everyone out. Earn coins win or lose and buy better snipers.</p>
+
+      <div class="roomRow">
+        <button id="btnHost" class="roomBtn create">
+          <svg viewBox="0 0 24 24" class="roomIcon" aria-hidden="true"><circle cx="9" cy="8" r="3.4" fill="currentColor"/><path d="M2.5 20c.8-3.6 3.4-5.4 6.5-5.4s5.7 1.8 6.5 5.4z" fill="currentColor"/><circle cx="17.5" cy="9" r="2.7" fill="currentColor" opacity=".75"/><path d="M16.2 14.8c2.6.2 4.6 1.9 5.3 5.2h-4.4c-.3-2-.9-3.7-2-5z" fill="currentColor" opacity=".75"/></svg>
+          <span>CREATE<br/>ROOM</span>
+        </button>
+        <button id="btnJoin" class="roomBtn join">
+          <svg viewBox="0 0 24 24" class="roomIcon" aria-hidden="true"><path d="M8.5 6L3 12l5.5 6M15.5 6L21 12l-5.5 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>JOIN<br/>WITH CODE</span>
+        </button>
       </div>
-    </aside>
+      <div id="joinRow" class="hidden">
+        <input id="joinCode" maxlength="5" placeholder="CODE" autocomplete="off" aria-label="Room code" />
+        <button id="btnJoinGo" class="joinGoBtn">JOIN</button>
+      </div>
+      <div id="netStatus"></div>
+
+      <div class="bottomRow">
+        <button id="btnShop" class="greyBtn">
+          <svg viewBox="0 0 48 24" class="greyIcon wide" aria-hidden="true"><path d="M3 13h25l3-3h9l2 3h3v3h-9l-2 6h-5l1.6-6H18l-2.4 5H10l2-5H3z" fill="currentColor"/><rect x="21" y="6" width="11" height="4" rx="2" fill="currentColor"/></svg>
+          <span>GUN SHOP</span>
+        </button>
+        <button id="btnHow" class="greyBtn">
+          <svg viewBox="0 0 24 24" class="greyIcon" aria-hidden="true"><path d="M12 5.5C10 3.8 7 3.2 3.5 3.8v14.4c3.5-.6 6.5 0 8.5 1.7 2-1.7 5-2.3 8.5-1.7V3.8c-3.5-.6-6.5 0-8.5 1.7z" fill="currentColor"/><path d="M12 5.5v14.4" stroke="rgba(20,30,60,.55)" stroke-width="1.6"/></svg>
+          <span>HOW TO PLAY</span>
+        </button>
+        <button id="btnSettings" class="greyBtn">
+          <svg viewBox="0 0 24 24" class="greyIcon" aria-hidden="true"><path d="M10.3 2.5h3.4l.7 3.2c.8.3 1.5.8 2.1 1.4l3.1-1 1.7 3-2.5 2.1c.1.4.1.8.1 1.3s0 .9-.1 1.3l2.5 2.1-1.7 3-3.1-1c-.6.6-1.3 1.1-2.1 1.4l-.7 3.2h-3.4l-.7-3.2c-.8-.3-1.5-.8-2.1-1.4l-3.1 1-1.7-3 2.5-2.1c-.1-.4-.1-.8-.1-1.3s0-.9.1-1.3L2.7 8.1l1.7-3 3.1 1c.6-.6 1.3-1.1 2.1-1.4z" fill="currentColor"/><circle cx="12" cy="12" r="3.2" fill="rgba(20,30,60,.65)"/></svg>
+          <span>SETTINGS</span>
+        </button>
+      </div>
+
+      <p class="menuFoot"><span id="menuRecord"></span><br/>Models: Kenney.nl (CC0) &nbsp;•&nbsp; Menu art: AI generated</p>
+    </div>
   </div>
 </div>
 
@@ -136,7 +128,6 @@
 <div id="shop" class="hidden">
   <div id="shopCard" class="card">
     <h2>Gun Shop</h2>
-    <img class="shopRifle" data-art="rifle" alt="" aria-hidden="true" draggable="false" />
     <div id="shopCoins" class="coinPill center"></div>
     <div id="gunList"></div>
     <button id="btnCloseShop" class="bigBtn">DONE</button>
@@ -151,6 +142,43 @@
     <div id="resultCoins"></div>
     <button id="btnAgain" class="bigBtn">PLAY AGAIN</button>
     <button id="btnMenu" class="medBtn">Main Menu</button>
+  </div>
+</div>
+
+
+<!-- Role spinner reveal (after PLAY / match start) -->
+<div id="roleSpin" class="hidden" role="status" aria-live="polite">
+  <div id="roleSpinCard">
+    <div id="roleSpinMode">NIGHT HUNT</div>
+    <div id="roleSpinLabel">YOUR ROLE IS</div>
+    <div id="roleSpinWindow"><span id="roleSpinText">?</span></div>
+    <div id="roleSpinHint">Tap to skip</div>
+  </div>
+</div>
+
+<!-- How to play -->
+<div id="how" class="hidden">
+  <div class="card">
+    <h2>How to Play</h2>
+    <div class="howText">
+      <p><b>1. Pick a game mode, then press PLAY.</b> A spinner decides if you are a <b class="hiderWord">HIDER</b> or a <b class="seekerWord">SEEKER</b>.</p>
+      <p><b>Daytime:</b> hiders get 30 seconds to run and hide while seekers wait in the cage.</p>
+      <p><b>Night:</b> streetlights turn on and seekers hunt with snipers — but hiders have snipers too and can fight back. Standing in light makes you easier to spot; watch for scope glint when someone aims at you.</p>
+      <p>Hiders alive at sunrise win. Seekers win by taking out (or infecting) every hider.</p>
+      <p>Earn coins win or lose and spend them in the Gun Shop. Play solo vs AI, or create a room and share the code with friends.</p>
+      <p class="howControls">Phone: joystick + drag to look + AIM / FIRE buttons.<br/>Computer: WASD move, mouse look, right-click aim, click shoot, Shift sprint, C crouch, Space jump.</p>
+    </div>
+    <button id="btnCloseHow" class="bigBtn">GOT IT</button>
+  </div>
+</div>
+
+<!-- Settings -->
+<div id="settings" class="hidden">
+  <div class="card">
+    <h2>Settings</h2>
+    <button id="btnSound" class="medBtn">Sound: ON</button>
+    <p class="settingsNote">Your coins, guns and record save automatically on this device.</p>
+    <button id="btnCloseSettings" class="bigBtn">DONE</button>
   </div>
 </div>
 
