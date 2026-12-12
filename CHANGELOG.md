@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-12 — Random map every round
+- Map picking removed: Map Selection screen, home MAP button and lobby map
+  selector are gone (lobby shows MAP: Random). Every round — solo PLAY,
+  PLAY AGAIN, friend rooms — rolls a random map (Sunny City / Forest Town /
+  Desert Town); the host's roll syncs to guests in the start message and
+  the role spinner shows the mode + map name. CUSTOMIZE is now full-width
+  on the home screen.
+
 ## 2026-12-11 — Five new screens from Dawud's designs + 6-second spinner
 - Role spinner: no tap-to-reveal. It flips HIDER/SEEKER, gradually slowing
   over 6 seconds, reveals the role at the 6-second mark, brief beat, then

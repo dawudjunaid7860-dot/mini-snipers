@@ -10,13 +10,15 @@
 
 ## Next
 - [x] Host can change mode from the lobby (done 2026-12-11 with the lobby
-  screen; map selector too, both sync to guests live).
+  screen; syncs to guests live). Map selector removed 2026-12-12 — the
+  map is random every round now, host's roll syncs in the start message.
 - [ ] Pistol + shotgun categories for the Gun Shop (tabs exist, honestly
   locked). Needs short-range gun data + balance vs snipers.
 - [ ] Outfits + gear tabs in Customize (honestly locked). Needs Kenney
   accessory models that attach to the character rig.
-- [ ] Snow Village / Beach Town / Moon Base maps (cards locked). Variants
-  of the map palette system; Moon Base wants low-gravity jump as its twist.
+- [ ] Snow Village / Beach Town / Moon Base maps (defs locked in
+  src/maps.ts). Variants of the map palette system; each joins the random
+  map pool when built. Moon Base wants low-gravity jump as its twist.
 - [ ] Rooftop hiding spots with ramps/stairs on a couple of low buildings.
   - Accept: player and bots can get up and down without getting stuck;
     colliders/LOS still correct. (Skipped this pass: needs height-aware

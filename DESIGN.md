@@ -100,17 +100,18 @@ BACKLOG).
 Banner art for each screen is cropped from his design images
 (src/art-*-banner.jpg); panels/buttons are real HTML/CSS in the same chunky
 glossy style. No fake buttons: anything not built yet is labeled locked /
-coming soon (pistol + shotgun tabs, outfits + gear tabs, 3 of 6 maps,
-2 shop grid cells).
+coming soon (pistol + shotgun tabs, outfits + gear tabs, 2 shop grid
+cells).
 
 - **Gun Shop** — 3D preview (own small renderer, spotlight pedestal,
   rotating Kenney blaster), stat bars derived from real gun data
   (`gunStats`), rarity tiers by price (`gunRarity`), buy/equip via coins +
   localStorage.
-- **Multiplayer Lobby** — host broadcasts `lobbyState` (mode, map, players,
+- **Multiplayer Lobby** — host broadcasts `lobbyState` (mode, players,
   ready flags) on every change; guests send `ready`; host START begins the
   round, spinner reveals roles on every client. 8 slots: humans first, AI
-  fill-ins up to 6 actors, then empty.
+  fill-ins up to 6 actors, then empty. The lobby MAP row is a static
+  "Random" label — nobody picks the map.
 - **Settings** (`src/settings.ts`, localStorage `mini-snipers-settings-v1`)
   — music = generated Web Audio chord-pad loop through its own gain; sound
   = SFX gain; sensitivity scales mouse + touch look; graphics presets set
@@ -126,9 +127,14 @@ coming soon (pistol + shotgun tabs, outfits + gear tabs, 3 of 6 maps,
   palette + density variants of the same layout skeleton (building tints,
   ground/patch colors, tree scale/count, house ratio, tower scale, sky
   colors), so hide spots, bot nav, lights and colliders work identically.
-  World rebuilds on map change (`rebuildWorld` + `World.dispose`); host's
-  map is sent in lobby state and the start message. Snow/Beach/Moon cards
-  are locked coming-soon.
+  No map picking (Dawud, 2026-12-12): the Map Selection screen and the
+  home/lobby map selectors are gone; every round rolls a random map
+  (`randomMapId`, unit-tested) in `startRound` — solo PLAY, PLAY AGAIN,
+  and host START alike. The host's roll rides in the start message so
+  every guest loads the identical map, and the role spinner header shows
+  mode + map name so players see what they got. World rebuilds when the
+  roll differs from the current map (`rebuildWorld` + `World.dispose`).
+  Snow/Beach/Moon defs stay locked; they join the random pool when built.
 - **Spinner** — flips with quadratically growing intervals over 6s
   (27 flips, last ~5.2s), reveals at exactly 6s, 1s beat, round starts.
   No tap, no button. Simulation stays gated during the spin.

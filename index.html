@@ -106,14 +106,10 @@
         </button>
       </div>
 
-      <div class="bottomRow two">
+      <div class="bottomRow one">
         <button id="btnCustomize" class="greyBtn">
           <svg viewBox="0 0 24 24" class="greyIcon" aria-hidden="true"><circle cx="12" cy="7.5" r="4" fill="currentColor"/><path d="M4 21c.9-4.2 4-6.4 8-6.4s7.1 2.2 8 6.4z" fill="currentColor"/></svg>
           <span>CUSTOMIZE</span>
-        </button>
-        <button id="btnMap" class="greyBtn">
-          <svg viewBox="0 0 24 24" class="greyIcon" aria-hidden="true"><path d="M12 2.5a6.5 6.5 0 0 1 6.5 6.5c0 4.8-6.5 12.5-6.5 12.5S5.5 13.8 5.5 9A6.5 6.5 0 0 1 12 2.5z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="rgba(20,30,60,.65)"/></svg>
-          <span id="menuMapLabel">MAP</span>
         </button>
       </div>
 
@@ -216,12 +212,11 @@
             <span id="lobbyModeVal" class="selVal">Night Hunt</span>
             <svg viewBox="0 0 24 24" class="selChev" aria-hidden="true"><path d="M5 9l7 7 7-7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
-          <button id="lobbyMapBtn" class="selRow">
+          <div class="selRow static" aria-label="Map is random every round">
             <svg viewBox="0 0 24 24" class="selIcon" aria-hidden="true"><path d="M12 2.5a6.5 6.5 0 0 1 6.5 6.5c0 4.8-6.5 12.5-6.5 12.5S5.5 13.8 5.5 9A6.5 6.5 0 0 1 12 2.5z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="rgba(20,30,60,.65)"/></svg>
             <span class="selLabel">MAP</span>
-            <span id="lobbyMapVal" class="selVal">Sunny City</span>
-            <svg viewBox="0 0 24 24" class="selChev" aria-hidden="true"><path d="M5 9l7 7 7-7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
+            <span class="selVal">Random</span>
+          </div>
         </div>
       </div>
 
@@ -401,35 +396,6 @@
   </div>
 </div>
 
-<!-- ================= MAP SELECTION screen ================= -->
-<div id="mapSelect" class="screen hidden">
-  <div class="screenCol">
-    <div class="screenHero">
-      <img id="mapBanner" class="screenBanner" alt="Map Selection" draggable="false" />
-      <div id="mapCoins" class="coinPill screenCoins"></div>
-    </div>
-    <div class="screenBody">
-      <div class="glassPanel gridPanel">
-        <div id="mapGrid" class="mapGrid"></div>
-      </div>
-      <div class="glassPanel mapDetail">
-        <div id="mapDetailArt" class="mapDetailArt"></div>
-        <div class="mapDetailText">
-          <b id="mapDetailName">Sunny City</b>
-          <p id="mapDetailDesc"></p>
-        </div>
-      </div>
-      <div class="screenBtnRow">
-        <button id="btnCloseMap" class="chunkBtn grey">
-          <svg viewBox="0 0 24 24" class="chunkIcon" aria-hidden="true"><path d="M15.5 4L7.5 12l8 8" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          BACK
-        </button>
-        <button id="btnSelectMap" class="chunkBtn green">SELECT</button>
-      </div>
-    </div>
-  </div>
-</div>
-
 <!-- Results -->
 <div id="results" class="hidden">
   <div id="resultsCard" class="card">
@@ -447,7 +413,7 @@
     <div id="roleSpinMode">NIGHT HUNT</div>
     <div id="roleSpinLabel">YOUR ROLE IS</div>
     <div id="roleSpinWindow"><span id="roleSpinText">?</span></div>
-    <div id="roleSpinHint">Tap to skip</div>
+    <div id="roleSpinHint">Spinning…</div>
   </div>
 </div>
 
@@ -456,7 +422,7 @@
   <div class="card">
     <h2>How to Play</h2>
     <div class="howText">
-      <p><b>1. Pick a game mode, then press PLAY.</b> A spinner decides if you are a <b class="hiderWord">HIDER</b> or a <b class="seekerWord">SEEKER</b>.</p>
+      <p><b>1. Pick a game mode, then press PLAY.</b> The map is random every round — Sunny City, Forest Town or Desert Town — and a spinner decides if you are a <b class="hiderWord">HIDER</b> or a <b class="seekerWord">SEEKER</b>.</p>
       <p><b>Daytime:</b> hiders get 30 seconds to run and hide while seekers wait in the cage.</p>
       <p><b>Night:</b> streetlights turn on and seekers hunt with snipers — but hiders have snipers too and can fight back. Standing in light makes you easier to spot; watch for scope glint when someone aims at you.</p>
       <p>Hiders alive at sunrise win. Seekers win by taking out (or infecting) every hider.</p>
