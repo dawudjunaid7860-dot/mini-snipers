@@ -37,6 +37,7 @@ img{user-select:none;-webkit-user-drag:none}
 .screenHead{display:flex;align-items:center;justify-content:space-between;gap:14px;flex:0 0 auto;min-height:52px}
 .headBanner{height:52px;width:auto;max-width:48vw;object-fit:contain;border-radius:14px;flex:0 0 auto}
 .headBanner.tall{height:60px}
+.screenHead.noBanner{min-height:48px}
 .headSpacer{width:124px;flex:0 0 auto}
 .screenBtnRow{display:grid;grid-template-columns:1fr 1fr;gap:14px;flex:0 0 clamp(50px,14vh,68px)}
 
@@ -129,10 +130,6 @@ img{user-select:none;-webkit-user-drag:none}
 .statBar>div{height:100%;border-radius:999px;background:linear-gradient(90deg,#37c40c,#a6f750);transition:width .35s cubic-bezier(.2,1.2,.4,1)}
 .shopBtnRow{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:0 0 clamp(46px,12.5vh,62px)}
 .shopRight{display:flex;flex-direction:column;gap:9px;padding:11px}
-.catTabs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;flex:0 0 clamp(38px,10.5vh,52px)}
-.catTab{border:3.5px solid rgba(0,0,0,.45);border-radius:16px;background:linear-gradient(180deg,#8fa5bd,#54687f);color:#fff;font-family:"Arial Black","Avenir Next",system-ui,sans-serif;font-size:clamp(13px,3.8vh,19px);font-weight:900;letter-spacing:.6px;cursor:pointer;text-shadow:0 3px 0 rgba(0,0,0,.55);box-shadow:0 5px 0 #33445a,inset 0 2px 0 rgba(255,255,255,.6)}
-.catTab.sel{background:linear-gradient(180deg,#4fc3ff,#0f7fe8);box-shadow:0 5px 0 #0a4f94,0 0 18px rgba(79,195,255,.6),inset 0 2px 0 rgba(255,255,255,.7)}
-.catTab:active{transform:translateY(3px)}
 
 /* ================= Lobby ================= */
 .lobbyBody{flex:1;min-height:0;display:grid;grid-template-columns:minmax(280px,42%) 1fr;gap:12px}
@@ -259,11 +256,17 @@ h2{margin:2px 0 8px;font-size:clamp(24px,7vh,36px);font-weight:900;letter-spacin
 #hitmarker{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:30px;font-weight:900;color:#ffd23f;text-shadow:0 0 7px #000;opacity:0}
 #hitmarker.kill{color:#ff5964;font-size:42px}
 #glintWarn{position:absolute;top:22%;left:50%;transform:translateX(-50%);font-size:17px;font-weight:900;letter-spacing:2.5px;color:#141d4d;background:repeating-linear-gradient(45deg,#ffe45e 0 14px,#ffd23f 14px 28px);border:2px solid rgba(0,0,0,.35);border-radius:10px;padding:6px 16px;opacity:0;transition:opacity .15s;white-space:nowrap}
-#scope{position:fixed;inset:0;z-index:15;pointer-events:none}
-.scopeRing{position:absolute;inset:0;background:radial-gradient(circle at center,transparent 34vmin,rgba(5,10,30,.94) 35vmin)}
-.scopeH,.scopeV{position:absolute;background:rgba(20,30,60,.85)}
-.scopeH{left:50%;top:50%;width:68vmin;height:2px;transform:translate(-50%,-50%)}
-.scopeV{left:50%;top:50%;height:68vmin;width:2px;transform:translate(-50%,-50%)}
+/* Sniper scope: circular lens, solid black surround, mil-dot reticle.
+   Fades/scales in with the FOV zoom; HUD chrome fades out while scoped. */
+#scope{position:fixed;inset:0;z-index:15;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .16s ease-out,visibility 0s linear .16s}
+#scope.on{opacity:1;visibility:visible;transition:opacity .16s ease-out}
+.scopeLens{position:absolute;left:50%;top:50%;width:94vmin;height:94vmin;border-radius:50%;transform:translate(-50%,-50%) scale(1.06);transition:transform .18s ease-out;box-shadow:0 0 0 100vmax #000,inset 0 0 9vmin rgba(0,0,0,.88),inset 0 0 2.2vmin rgba(0,0,0,.95)}
+#scope.on .scopeLens{transform:translate(-50%,-50%) scale(1)}
+.scopeLens:before{content:'';position:absolute;inset:-1.1vmin;border-radius:50%;border:1.1vmin solid #05070c;box-shadow:inset 0 0 0 .35vmin rgba(140,170,220,.28),0 0 0 .3vmin rgba(0,0,0,.9)}
+.scopeReticle{position:absolute;inset:0;width:100%;height:100%;display:block}
+.scopeGlass{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 50% 50%,transparent 62%,rgba(0,0,0,.28) 86%,rgba(0,0,0,.72) 100%),radial-gradient(ellipse 55% 32% at 34% 16%,rgba(190,220,255,.13),transparent 70%)}
+#hud #topbar,#hud #bottomLeft,#hud #bottomRight,#hud #killfeed{transition:opacity .15s ease-out}
+#hud.scoped #topbar,#hud.scoped #bottomLeft,#hud.scoped #bottomRight,#hud.scoped #killfeed,#hud.scoped #roleBanner,#hud.scoped #centerMsg{opacity:0!important}
 
 /* Touch controls: joystick bottom-left thumb, buttons bottom-right thumb */
 #touchUI{position:fixed;inset:0;z-index:25;pointer-events:none}

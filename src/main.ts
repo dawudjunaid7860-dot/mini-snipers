@@ -4,8 +4,6 @@ import homeArt from './art-home-left.jpg';
 import shopStage from './art-shop-stage.jpg';
 import shopBanner from './art-shop-banner.jpg';
 import lobbyBanner from './art-lobby-banner.jpg';
-import settingsBanner from './art-settings-banner.jpg';
-import customBanner from './art-custom-banner.jpg';
 import * as THREE from 'three';
 import { loadAllModels, cloneModel, modelBBox } from './assets';
 import { buildWorld, collideCircle, raycastWorld, hasLOS, litAmount, World } from './world';
@@ -1167,6 +1165,12 @@ function readLocalInput(): InputState {
   return inp;
 }
 
+/** Sniper scope overlay + HUD chrome fade, in sync with the FOV zoom. */
+function setScoped(on: boolean) {
+  $('scope').classList.toggle('on', on);
+  $('hud').classList.toggle('scoped', on);
+}
+
 // ============================== Camera ==============================
 let camFov = 62;
 function updateCamera(dt: number) {
@@ -1184,8 +1188,9 @@ function updateCamera(dt: number) {
   const targetFov = aiming && me.alive ? baseFov / me.gun.zoom : baseFov;
   camFov += (targetFov - camFov) * Math.min(1, dt * 12);
   if (Math.abs(camera.fov - camFov) > 0.05) { camera.fov = camFov; camera.updateProjectionMatrix(); }
-  $('scope').classList.toggle('hidden', !(aiming && me.alive && game.phase === 'hunt'));
-  $('crosshair').style.opacity = aiming ? '0' : '1';
+  const scoped = aiming && me.alive && game.phase === 'hunt';
+  setScoped(scoped);
+  $('crosshair').style.opacity = scoped ? '0' : '1';
 
   const head = me.eyePos(new THREE.Vector3());
   const dir = new THREE.Vector3(
@@ -1284,8 +1289,6 @@ const COIN_SVG = `<img class="coinIcon coinArt" src="${artCoins}" alt="" aria-hi
 ($('shopStage') as HTMLImageElement).src = shopStage;
 ($('shopBanner') as HTMLImageElement).src = shopBanner;
 ($('lobbyBanner') as HTMLImageElement).src = lobbyBanner;
-($('settingsBanner') as HTMLImageElement).src = settingsBanner;
-($('customBanner') as HTMLImageElement).src = customBanner;
 function updateCoinLabels() {
   const html = `${COIN_SVG}<span>${save.coins}</span>`;
   for (const id of ['menuCoins', 'shopCoins', 'settingsCoins', 'customCoins', 'coinHud']) {
@@ -1344,6 +1347,7 @@ function showGameUI() {
   $('hud').classList.remove('hidden');
   if (isTouch) $('touchUI').classList.remove('hidden');
   aiming = false;
+  setScoped(false);
   $('btnAim').classList.remove('on');
   const me = localActor();
   if (me) { look.yaw = me.yaw; look.pitch = 0; }
@@ -1358,11 +1362,12 @@ function showMenu() {
   $('roleSpin').classList.add('hidden');
   spinnerActive = false;
   openScreen('menu');
-  $('scope').classList.add('hidden');
+  setScoped(false);
   if (document.pointerLockElement) document.exitPointerLock();
   updateCoinLabels();
 }
 function showResults(winner: Role) {
+  setScoped(false);
   const me = localActor();
   const won = me && me.role === winner;
   $('resultTitle').textContent = won ? 'YOU WIN' : 'GOOD GAME';
@@ -1930,14 +1935,6 @@ function wireUI() {
     shopToast(`${gun.name} unlocked and equipped.`);
     renderShop();
   };
-  document.querySelectorAll('#shopTabs .catTab').forEach(el => {
-    (el as HTMLElement).onclick = () => {
-      sfx.click();
-      const cat = (el as HTMLElement).dataset.cat;
-      if (cat !== 'snipers') shopToast('Only snipers for now — pistols and shotguns are coming soon.');
-    };
-  });
-
   $('btnCustomize').onclick = () => { sfx.click(); openScreen('customize'); renderCustomize(); };
   $('btnCloseCustom').onclick = () => { sfx.click(); openScreen('menu'); };
   document.querySelectorAll('#customTabs .customTab').forEach(el => {
