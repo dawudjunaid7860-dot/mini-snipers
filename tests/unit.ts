@@ -1,6 +1,9 @@
 declare const process: any;
 import { MODES, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from '../src/modes';
 import { collideCircle, raycastWorld, hasLOS, litAmount } from '../src/world';
+import { parseSettings, DEFAULT_SETTINGS, graphicsPreset, cycleControls } from '../src/settings';
+import { MAPS, mapById, unlockedMaps } from '../src/maps';
+import { GUNS, gunStats, gunRarity, SKINS, EMOTES, tryBuy } from '../src/data';
 import * as THREE from 'three';
 let pass=0, fail=0;
 const ok=(name:string,cond:boolean)=>{ if(cond){pass++;} else {fail++; console.log('FAIL',name);} };
@@ -53,5 +56,49 @@ const dFence=raycastWorld(world,new THREE.Vector3(0,1.55,12),new THREE.Vector3(0
 ok('shot over low fence travels far d='+dFence.toFixed(1),dFence>10);
 eq('lit under lamp',litAmount(world,new THREE.Vector3(0,0,0)),1);
 eq('dark far from lamp',litAmount(world,new THREE.Vector3(40,0,40)),0);
+
+// settings parse/clamp
+eq('settings defaults', JSON.stringify(parseSettings(null)), JSON.stringify(DEFAULT_SETTINGS));
+eq('settings corrupt', JSON.stringify(parseSettings('junk')), JSON.stringify(DEFAULT_SETTINGS));
+const ps = parseSettings({ music: 5, sound: -1, sensitivity: 99, graphics: 'ultra', vibration: 'yes', controls: 'weird' });
+eq('music clamped', ps.music, 1);
+eq('sound clamped', ps.sound, 0);
+eq('sensitivity clamped', ps.sensitivity, 2);
+eq('graphics fallback', ps.graphics, 'high');
+eq('vibration fallback', ps.vibration, true);
+eq('controls fallback', ps.controls, 'standard');
+eq('settings kept', parseSettings({ music: 0.25, graphics: 'low', vibration: false, controls: 'big' }).music, 0.25);
+eq('gfx low no shadows', graphicsPreset('low').shadows, false);
+eq('gfx high shadow size', graphicsPreset('high').shadowMapSize, 2048);
+ok('gfx pixel ratio order', graphicsPreset('low').pixelRatioCap < graphicsPreset('medium').pixelRatioCap
+  && graphicsPreset('medium').pixelRatioCap < graphicsPreset('high').pixelRatioCap);
+eq('controls cycle fwd', cycleControls('standard', 1), 'lefthand');
+eq('controls cycle wrap', cycleControls('big', 1), 'standard');
+eq('controls cycle back', cycleControls('standard', -1), 'big');
+// maps
+eq('6 map cards', MAPS.length, 6);
+eq('3 playable maps', unlockedMaps().length, 3);
+eq('locked map falls back to city', mapById('snow').id, 'city');
+eq('unknown map falls back', mapById('nope').id, 'city');
+eq('forest map', mapById('forest').id, 'forest');
+ok('playable maps have palettes', unlockedMaps().every(m => m.buildingTints.length >= 4 && m.patchCols.length === 4));
+// gun stats + rarity
+for (const g of GUNS) {
+  const st = gunStats(g);
+  ok('stats in range ' + g.id, [st.damage, st.range, st.reload].every(v => v >= 0 && v <= 1));
+}
+ok('rainbow out-damages scout', gunStats(GUNS[5]).damage > gunStats(GUNS[0]).damage);
+ok('rainbow reload bar fuller', gunStats(GUNS[5]).reload > gunStats(GUNS[0]).reload);
+ok('rainbow range fuller', gunStats(GUNS[5]).range > gunStats(GUNS[0]).range);
+eq('starter rarity', gunRarity(GUNS[0]).name, 'STARTER');
+eq('legendary rarity', gunRarity(GUNS[5]).name, 'LEGENDARY');
+// skins / emotes / buying
+eq('8 skins', SKINS.length, 8);
+ok('2 free skins', SKINS.filter(k => k.price === 0).length >= 2);
+ok('emotes have clips', EMOTES.every(e => e.clip.length > 0));
+eq('buy ok', tryBuy(500, 250, ['classic'], 'forest'), 250);
+eq('buy exact coins', tryBuy(250, 250, [], 'forest'), 0);
+eq('buy too poor', tryBuy(100, 250, [], 'forest'), null);
+eq('buy already owned', tryBuy(9999, 250, ['forest'], 'forest'), null);
 console.log(`\n${pass} passed, ${fail} failed`);
 if(fail) process.exit(1);
