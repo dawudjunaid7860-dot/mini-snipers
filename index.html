@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>Mini Snipers — Hide by Day, Hunt by Night!</title>
+<meta name="description" content="Mini Snipers: a hide-and-seek sniper game. Hide in the daytime, then hunt (or fight back!) when night falls and the streetlights turn on. Play solo vs AI or with friends using a room code." />
+<style>html,body{margin:0;padding:0;background:#1b2a6b;overflow:hidden;height:100%;}</style>
+</head>
+<body>
+<div id="app"></div>
+
+<!-- HUD -->
+<div id="hud" class="hidden">
+  <div id="topbar">
+    <div id="phaseLabel">☀️ HIDE!</div>
+    <div id="timer">0:30</div>
+    <div id="aliveLabel">🙈 4 &nbsp; 🔦 2</div>
+  </div>
+  <div id="roleBanner"></div>
+  <div id="killfeed"></div>
+  <div id="crosshair"><div class="dot"></div></div>
+  <div id="hitmarker">✕</div>
+  <div id="glintWarn">⚠️ SCOPE GLINT!</div>
+  <div id="bottomLeft">
+    <div id="hpWrap"><div id="hpBar"></div><span id="hpText">100</span></div>
+    <div id="coinHud">🪙 0</div>
+  </div>
+  <div id="bottomRight">
+    <div id="gunName">Scout</div>
+    <div id="reloadWrap"><div id="reloadBar"></div></div>
+  </div>
+  <div id="centerMsg"></div>
+</div>
+
+<!-- Scope overlay -->
+<div id="scope" class="hidden"><div class="scopeRing"></div><div class="scopeH"></div><div class="scopeV"></div></div>
+
+<!-- Touch controls -->
+<div id="touchUI" class="hidden">
+  <div id="joyBase"><div id="joyKnob"></div></div>
+  <button id="btnFire" class="tbtn">🎯<span>FIRE</span></button>
+  <button id="btnAim" class="tbtn">🔭<span>AIM</span></button>
+  <button id="btnJump" class="tbtn small">⬆️</button>
+  <button id="btnCrouch" class="tbtn small">⬇️</button>
+</div>
+
+<!-- Main menu -->
+<div id="menu">
+  <div id="menuCard">
+    <h1>🎯 MINI<br/>SNIPERS</h1>
+    <p class="tag">Hide by day ☀️ &nbsp;•&nbsp; Hunt by night 🌙</p>
+    <p class="how">Hiders get <b>30 seconds</b> to hide in the sunshine. Then night falls, the streetlights turn on, and the seekers come out with snipers… but hiders have snipers too! Survive till sunrise, or take everyone out.</p>
+    <div id="menuCoins">🪙 0</div>
+    <div class="roleRow">
+      <button id="roleHider" class="roleBtn">🙈 HIDER</button>
+      <button id="roleRandom" class="roleBtn sel">🎲 RANDOM</button>
+      <button id="roleSeeker" class="roleBtn">🔦 SEEKER</button>
+    </div>
+    <button id="btnSolo" class="bigBtn">▶️ PLAY vs AI</button>
+    <div class="friendBox">
+      <button id="btnHost" class="medBtn">👥 CREATE ROOM (friends)</button>
+      <div class="joinRow">
+        <input id="joinCode" maxlength="5" placeholder="CODE" autocomplete="off" />
+        <button id="btnJoin" class="medBtn">JOIN</button>
+      </div>
+      <div id="netStatus"></div>
+    </div>
+    <button id="btnShop" class="medBtn shop">🛒 GUN SHOP</button>
+    <p class="controls">🖱️ WASD move • Mouse look • Right-click aim • Click shoot • Shift sprint • C crouch • Space jump<br/>📱 Joystick + drag to look + AIM / FIRE buttons</p>
+    <p class="credit">Models: Kenney.nl (CC0)</p>
+  </div>
+</div>
+
+<!-- Lobby (multiplayer) -->
+<div id="lobby" class="hidden">
+  <div id="lobbyCard">
+    <h2>👥 Room <span id="roomCodeLabel"></span></h2>
+    <p id="lobbyHint">Share the code with your friends!</p>
+    <ul id="playerList"></ul>
+    <button id="btnStartGame" class="bigBtn hidden">▶️ START GAME</button>
+    <p id="lobbyWait" class="hidden">Waiting for the host to start…</p>
+    <button id="btnLeaveLobby" class="medBtn">Leave</button>
+  </div>
+</div>
+
+<!-- Shop -->
+<div id="shop" class="hidden">
+  <div id="shopCard">
+    <h2>🛒 Gun Shop</h2>
+    <div id="shopCoins">🪙 0</div>
+    <div id="gunList"></div>
+    <button id="btnCloseShop" class="bigBtn">DONE</button>
+  </div>
+</div>
+
+<!-- Results -->
+<div id="results" class="hidden">
+  <div id="resultsCard">
+    <h2 id="resultTitle">🏆 YOU WIN!</h2>
+    <div id="resultLines"></div>
+    <div id="resultCoins"></div>
+    <button id="btnAgain" class="bigBtn">▶️ PLAY AGAIN</button>
+    <button id="btnMenu" class="medBtn">Main Menu</button>
+  </div>
+</div>
+
+<div id="loading"><div class="spin">🎯</div><p>Loading Mini Snipers…</p></div>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
