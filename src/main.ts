@@ -1,4 +1,7 @@
 import './style.css';
+import artCoins from './art-coins.png';
+import artRifle from './art-rifle.png';
+import artMoonLamp from './art-moon-lamp.png';
 import * as THREE from 'three';
 import { loadAllModels, cloneModel, modelBBox } from './assets';
 import { buildWorld, collideCircle, raycastWorld, hasLOS, litAmount, World } from './world';
@@ -1147,7 +1150,13 @@ function damageFlash() {
   setTimeout(() => (dmgFlash.style.opacity = '0'), 160);
 }
 const GUN_SVG = `<svg viewBox="0 0 48 24" aria-hidden="true"><path d="M3 13h25l3-3h9l2 3h3v3h-9l-2 6h-5l1.6-6H18l-2.4 5H10l2-5H3z" fill="currentColor"/><rect x="21" y="6" width="11" height="4" rx="2" fill="currentColor"/><circle cx="40" cy="14.5" r="1.6" fill="currentColor"/></svg>`;
-const COIN_SVG = `<svg viewBox="0 0 24 24" class="coinIcon" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#ffd23f" stroke="#e8a200" stroke-width="2"/><circle cx="12" cy="12" r="6.4" fill="none" stroke="#e8a200" stroke-width="1.6"/><path d="M12 7.6v8.8M9.4 9.4c.7-1 4.5-1 5.2.2.6 1.1-.5 1.9-2.6 2.3-2.1.4-3.2 1.2-2.6 2.3.7 1.2 4.5 1.2 5.2.2" fill="none" stroke="#b97e00" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+const COIN_SVG = `<img class="coinIcon coinArt" src="${artCoins}" alt="" aria-hidden="true" draggable="false" />`;
+// AI menu art cutouts (transparent PNGs) decorating the home screen / shop.
+const ART: Record<string, string> = { coins: artCoins, rifle: artRifle, moonLamp: artMoonLamp };
+document.querySelectorAll<HTMLImageElement>('img[data-art]').forEach(img => {
+  const src = ART[img.dataset.art ?? ''];
+  if (src) img.src = src;
+});
 function updateCoinLabels() {
   $('menuCoins').innerHTML = `${COIN_SVG}<span>${save.coins}</span>`;
   $('shopCoins').innerHTML = `${COIN_SVG}<span>${save.coins}</span>`;

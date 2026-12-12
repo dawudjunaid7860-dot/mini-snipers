@@ -74,6 +74,18 @@ h1{margin:0;font-size:clamp(44px,6.4vw,68px);line-height:.92;letter-spacing:1px;
 .controls{font-size:12.5px;color:#93a7d4;line-height:1.55;margin:14px 0 2px;text-align:center}
 .credit{font-size:11px;color:#7186b8;margin:3px 0 0;text-align:center}
 
+/* AI art cutouts (transparent PNGs) */
+.moonLampArt{height:118px;width:auto;margin-left:auto;flex:0 0 auto;pointer-events:none;filter:drop-shadow(0 8px 14px rgba(0,0,0,.45));animation:artFloat 3.4s ease-in-out infinite}
+.heroRifle{display:block;width:min(430px,92%);height:auto;margin:8px auto -4px;pointer-events:none;filter:drop-shadow(0 10px 16px rgba(0,0,0,.5));animation:artFloat 4.2s ease-in-out infinite}
+@keyframes artFloat{0%,100%{transform:translateY(0) rotate(-.6deg)}50%{transform:translateY(-7px) rotate(.6deg)}}
+.coinArt{width:38px;height:26px;object-fit:contain;pointer-events:none;filter:drop-shadow(0 2px 3px rgba(0,0,0,.4))}
+#coinHud .coinArt{width:34px;height:24px}
+#resultCoins .coinArt{width:56px;height:38px}
+.gunBtn .coinArt{width:26px;height:18px}
+.medBtn.shop{display:flex;align-items:center;justify-content:center;gap:10px}
+.shopBtnArt{width:52px;height:36px;object-fit:contain;pointer-events:none;filter:drop-shadow(0 3px 4px rgba(0,0,0,.35))}
+.shopRifle{display:block;width:min(340px,88%);height:auto;margin:-2px auto 10px;pointer-events:none;filter:drop-shadow(0 8px 14px rgba(0,0,0,.5))}
+
 /* Side panel / preview */
 #menuSide{position:sticky;top:22px}
 #menuTopRow{display:flex;gap:10px;justify-content:space-between;align-items:center}
@@ -192,6 +204,8 @@ h2{margin:2px 0 12px;font-size:32px;font-weight:900;letter-spacing:.5px;color:#f
   .howBox{display:none}
   .panel{padding:18px}
   .titleMark{width:54px;height:54px}
+  .moonLampArt{height:86px}
+  .heroRifle{width:min(340px,96%)}
   #modeDesc{min-height:0}
 }
 @media (max-width:520px){
