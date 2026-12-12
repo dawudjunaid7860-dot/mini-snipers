@@ -117,11 +117,14 @@ first levers are shadow map 1024 and fewer lamp point lights (see
 BACKLOG).
 
 ## Screens (landscape rebuild 2026-12-12, from Dawud's ChatGPT designs)
-Banner art for each screen is cropped from his design images
-(src/art-*-banner.jpg); panels/buttons are real HTML/CSS in the same chunky
+Banner art is cropped from his design images (src/art-*-banner.jpg)
+for Home/Gun Shop/Lobby; Customize and Settings have NO banner strip —
+removed at Dawud's order 2026-12-12, just BACK + coin pill over the
+content. Panels/buttons are real HTML/CSS in the same chunky
 glossy style. No fake buttons: anything not built yet is labeled locked /
-coming soon (pistol + shotgun tabs, outfits + gear tabs, 3 shop grid
-cells). Shop/customize grid cells show real 3D snapshots of each
+coming soon (outfits + gear tabs, 3 shop grid cells). The Gun Shop has
+no category tabs: snipers only, by Dawud's order (2026-12-12) — pistol
+and shotgun tabs were removed, not deferred. Shop/customize grid cells show real 3D snapshots of each
 gun/skin (rendered once, cached as data URLs) — no placeholder art.
 
 - **Gun Shop** — 3D preview (own small renderer, spotlight pedestal,

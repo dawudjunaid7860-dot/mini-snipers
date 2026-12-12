@@ -14,8 +14,8 @@
 - [x] Host can change mode from the lobby (done 2026-12-11 with the lobby
   screen; syncs to guests live). Map selector removed 2026-12-12 — the
   map is random every round now, host's roll syncs in the start message.
-- [ ] Pistol + shotgun categories for the Gun Shop (tabs exist, honestly
-  locked). Needs short-range gun data + balance vs snipers.
+- [x] Pistol + shotgun shop tabs REMOVED 2026-12-12 at Dawud's order:
+  "the whole point is for just snipers". Do not re-add categories.
 - [ ] Outfits + gear tabs in Customize (honestly locked). Needs Kenney
   accessory models that attach to the character rig.
 - [ ] Snow Village / Beach Town / Moon Base maps (defs locked in

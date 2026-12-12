@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-12 — Snipers only + real scope
+- Gun Shop: PISTOLS and SHOTGUNS tabs removed entirely (Dawud: "the
+  whole point is for just snipers"); the gun grid now fills the panel.
+- Customize and Settings: top banner image strip removed at Dawud's
+  order (BACK + coin pill remain, content reclaims the space).
+- Aiming now looks through a real sniper scope: circular lens with a
+  solid black surround, mil-dot reticle with hash marks and range
+  numbers, glass rim shading, smooth fade/scale in sync with the zoom;
+  HUD chrome fades out while scoped.
+
 ## 2026-12-12 — Landscape rebuild
 - Whole game is landscape now, rebuilt from Dawud's five ChatGPT landscape
   designs: Home (left art panel, PLAY + mode cards + room buttons right,
