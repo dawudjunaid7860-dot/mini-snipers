@@ -1,6 +1,7 @@
 import './style.css';
 import artCoins from './art-coins.png';
-import homeBanner from './home-banner.jpg';
+import homeArt from './art-home-left.jpg';
+import shopStage from './art-shop-stage.jpg';
 import shopBanner from './art-shop-banner.jpg';
 import lobbyBanner from './art-lobby-banner.jpg';
 import settingsBanner from './art-settings-banner.jpg';
@@ -14,7 +15,7 @@ import {
 } from './data';
 import {
   Settings, DEFAULT_SETTINGS, loadSettings, storeSettings,
-  graphicsPreset, CONTROLS_LAYOUTS, cycleControls,
+  graphicsPreset,
 } from './settings';
 import { mapById, randomMapId } from './maps';
 import { Net, NetMsg } from './net';
@@ -1178,7 +1179,9 @@ function updateCamera(dt: number) {
     if (Math.abs(camera.fov - 58) > 0.1) { camera.fov = 58; camera.updateProjectionMatrix(); }
     return;
   }
-  const targetFov = aiming && me.alive ? 62 / me.gun.zoom : 62;
+  // Landscape FOV: wider screens get a slightly wider view.
+  const baseFov = innerWidth / innerHeight > 1.6 ? 68 : 62;
+  const targetFov = aiming && me.alive ? baseFov / me.gun.zoom : baseFov;
   camFov += (targetFov - camFov) * Math.min(1, dt * 12);
   if (Math.abs(camera.fov - camFov) > 0.05) { camera.fov = camFov; camera.updateProjectionMatrix(); }
   $('scope').classList.toggle('hidden', !(aiming && me.alive && game.phase === 'hunt'));
@@ -1277,7 +1280,8 @@ function damageFlash() {
 const GUN_SVG = `<svg viewBox="0 0 48 24" aria-hidden="true"><path d="M3 13h25l3-3h9l2 3h3v3h-9l-2 6h-5l1.6-6H18l-2.4 5H10l2-5H3z" fill="currentColor"/><rect x="21" y="6" width="11" height="4" rx="2" fill="currentColor"/><circle cx="40" cy="14.5" r="1.6" fill="currentColor"/></svg>`;
 const COIN_SVG = `<img class="coinIcon coinArt" src="${artCoins}" alt="" aria-hidden="true" draggable="false" />`;
 // Home screen hero art: cropped from Dawud's ChatGPT design image.
-($('heroArt') as HTMLImageElement).src = homeBanner;
+($('heroArt') as HTMLImageElement).src = homeArt;
+($('shopStage') as HTMLImageElement).src = shopStage;
 ($('shopBanner') as HTMLImageElement).src = shopBanner;
 ($('lobbyBanner') as HTMLImageElement).src = lobbyBanner;
 ($('settingsBanner') as HTMLImageElement).src = settingsBanner;
@@ -1390,7 +1394,7 @@ class Preview {
   raf = 0;
   running = false;
   spin = true;
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, pedestal = true) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1409,7 +1413,9 @@ class Preview {
     const rim = new THREE.PointLight(0x4fc3ff, 14, 14, 1.6);
     rim.position.set(-3, 1.6, -2);
     this.scene.add(rim);
-    // pedestal with glowing ring (like the design)
+    // pedestal with glowing ring (like the design); the shop stage art
+    // already has a baked pedestal, so it opts out to avoid doubling.
+    if (pedestal) {
     const ped = new THREE.Mesh(
       new THREE.CylinderGeometry(1.15, 1.35, 0.34, 36),
       new THREE.MeshStandardMaterial({ color: 0x8fa5bd, roughness: 0.45, metalness: 0.15 }),
@@ -1423,6 +1429,7 @@ class Preview {
     ring.rotation.x = Math.PI / 2;
     ring.position.y = -0.3;
     this.scene.add(ring);
+    }
     this.scene.add(this.holder);
     const resize = () => {
       const w = container.clientWidth || 320, h = container.clientHeight || 250;
@@ -1469,6 +1476,75 @@ function stopPreviews() {
 
 const LOCK_SVG = `<svg viewBox="0 0 24 24" class="cellLock" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="12" cy="15" r="2" fill="rgba(20,30,60,.7)"/></svg>`;
 
+
+// ============================== Cell snapshots ==============================
+// Real 3D snapshots of each skin/gun for the shop + customize grids
+// (no placeholder art). Rendered once per item, cached as data URLs.
+const shotCache = new Map<string, string>();
+let shotRenderer: THREE.WebGLRenderer | null = null;
+function snapshot(key: string, build: () => THREE.Object3D, camPos: [number, number, number], lookY: number): string {
+  const hit = shotCache.get(key);
+  if (hit) return hit;
+  try {
+    if (!shotRenderer) {
+      shotRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      shotRenderer.setSize(240, 240);
+      shotRenderer.outputColorSpace = THREE.SRGBColorSpace;
+      shotRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+      shotRenderer.toneMappingExposure = 1.15;
+    }
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xcfeaff, 0x27356e, 1.3));
+    const key1 = new THREE.DirectionalLight(0xffffff, 2.2);
+    key1.position.set(2.5, 4, 3.5);
+    scene.add(key1);
+    const rim = new THREE.PointLight(0x4fc3ff, 10, 14, 1.6);
+    rim.position.set(-3, 1.6, -2);
+    scene.add(rim);
+    scene.add(build());
+    const cam = new THREE.PerspectiveCamera(36, 1, 0.1, 60);
+    cam.position.set(...camPos);
+    cam.lookAt(0, lookY, 0);
+    shotRenderer.render(scene, cam);
+    const url = shotRenderer.domElement.toDataURL('image/png');
+    shotCache.set(key, url);
+    return url;
+  } catch {
+    return '';
+  }
+}
+function skinShot(skin: SkinDef): string {
+  return snapshot('skin:' + skin.id, () => {
+    const { group, animations } = cloneModel(skin.model);
+    const bb = modelBBox(skin.model);
+    const h = bb.max.y - bb.min.y;
+    const s = 1.72 / h;
+    group.scale.setScalar(s);
+    group.position.y = -bb.min.y * s;
+    brightenMaterials(group);
+    if (skin.tint !== null) {
+      const tintCol = new THREE.Color(skin.tint);
+      group.traverse((o: any) => { if (o.isMesh && o.material?.color) o.material.color.multiply(tintCol); });
+    }
+    const mixer = new THREE.AnimationMixer(group);
+    const clip = animations.find(c => c.name === 'idle') || animations[0];
+    if (clip) { mixer.clipAction(clip).play(); mixer.update(0.4); }
+    const holder = new THREE.Group();
+    holder.add(group);
+    holder.rotation.y = -0.45;
+    return holder;
+  }, [0, 1.15, 3.4], 0.85);
+}
+function gunShot(gun: GunDef): string {
+  return snapshot('gun:' + gun.id, () => {
+    const g = buildGunGroup(gun);
+    g.scale.setScalar(3.6);
+    g.position.y = 0.55;
+    g.rotation.y = Math.PI / 2 - 0.35;
+    return g;
+  }, [0, 0.8, 2.6], 0.55);
+}
+
 // ============================== Gun Shop screen ==============================
 let shopIdx = Math.max(0, GUNS.findIndex(g => g.id === save.equipped));
 function shopToast(msg: string) {
@@ -1501,23 +1577,22 @@ function renderShop() {
     buyBtn.innerHTML = `${COIN_SVG}<span>${gun.price}</span>`;
     buyBtn.disabled = save.coins < gun.price;
   }
-  // grid: 6 guns + 2 locked coming-soon cells (design has 8)
+  // grid: 6 guns + 3 locked coming-soon cells (design grid is 3x3)
   const grid = $('gunGrid');
   grid.innerHTML = '';
   GUNS.forEach((g, i) => {
     const cell = document.createElement('button');
     cell.className = 'itemCell' + (i === shopIdx ? ' sel' : '');
-    const swatch = g.tint !== null ? '#' + g.tint.toString(16).padStart(6, '0') : '#dfe9f5';
     const isOwned = save.owned.includes(g.id);
     cell.innerHTML =
       (save.equipped === g.id ? '<span class="cellBadge">EQUIPPED</span>' : '') +
-      `<span class="cellSwatch" style="background:${swatch}"></span>` +
+      `<img class="cellShot" src="${gunShot(g)}" alt="" draggable="false" />` +
       `<span class="cellName">${g.name}</span>` +
       (isOwned ? '' : `<span class="cellPrice">${COIN_SVG}${g.price}</span>`);
     cell.onclick = () => { shopIdx = i; sfx.click(); renderShop(); };
     grid.appendChild(cell);
   });
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     const cell = document.createElement('button');
     cell.className = 'itemCell';
     cell.innerHTML = `${LOCK_SVG}<span class="cellName">Coming soon</span>`;
@@ -1525,12 +1600,14 @@ function renderShop() {
     grid.appendChild(cell);
   }
   // 3D preview of the selected gun on the pedestal
-  if (!shopPreview) shopPreview = new Preview($('shopPreview'));
+  if (!shopPreview) shopPreview = new Preview($('shopPreview'), false);
   const gunGroup = buildGunGroup(gun);
-  gunGroup.scale.setScalar(1.9);
-  gunGroup.position.y = 0.85;
+  gunGroup.scale.setScalar(2.7);
+  gunGroup.position.y = 0.72;
   gunGroup.rotation.y = Math.PI / 2; // side profile like the design
   shopPreview.setObject(gunGroup);
+  shopPreview.spin = false; // steady side profile on the stage, like the design
+  shopPreview.holder.rotation.y = 0;
   shopPreview.start();
 }
 
@@ -1579,9 +1656,7 @@ function renderCustomize() {
     const isOwned = ownedList.includes(it.id);
     let art = '';
     if (customTab === 'skins') {
-      const sk = SKINS[i];
-      const sw = sk.tint !== null ? '#' + sk.tint.toString(16).padStart(6, '0') : '#dfe9f5';
-      art = `<span class="cellSwatch" style="background:${sw}"></span>`;
+      art = `<img class="cellShot" src="${skinShot(SKINS[i])}" alt="" draggable="false" />`;
     } else {
       art = `<svg viewBox="0 0 24 24" class="cellIcon" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10" r="1.4" fill="currentColor"/><circle cx="15" cy="10" r="1.4" fill="currentColor"/><path d="M7.5 14.5a5.5 5.5 0 0 0 9 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>`;
     }
@@ -1648,10 +1723,11 @@ function renderSettings() {
   document.querySelectorAll('.gfxBtn').forEach(el => {
     el.classList.toggle('sel', (el as HTMLElement).dataset.gfx === settings.graphics);
   });
-  const vib = $('setVibrate');
-  vib.classList.toggle('on', settings.vibration);
-  vib.setAttribute('aria-checked', settings.vibration ? 'true' : 'false');
-  $('controlsVal').textContent = CONTROLS_LAYOUTS.find(c => c.id === settings.controls)?.name || 'Standard';
+  $('vibOn').classList.toggle('sel', settings.vibration);
+  $('vibOff').classList.toggle('sel', !settings.vibration);
+  document.querySelectorAll('.ctrlBtn').forEach(el => {
+    el.classList.toggle('sel', (el as HTMLElement).dataset.controls === settings.controls);
+  });
 }
 function saveSettingsNow() {
   storeSettings(settings);
@@ -1935,7 +2011,7 @@ function wireUI() {
   ($('setSens') as HTMLInputElement).oninput = (e) => {
     settings.sensitivity = Number((e.target as HTMLInputElement).value) / 100;
   };
-  document.querySelectorAll('.gfxBtn').forEach(el => {
+  document.querySelectorAll('.gfxBtn[data-gfx]').forEach(el => {
     (el as HTMLElement).onclick = () => {
       settings.graphics = (el as HTMLElement).dataset.gfx as Settings['graphics'];
       saveSettingsNow();
@@ -1943,14 +2019,16 @@ function wireUI() {
       sfx.click();
     };
   });
-  $('setVibrate').onclick = () => {
-    settings.vibration = !settings.vibration;
-    renderSettings();
-    if (settings.vibration) vibrate(60);
-    sfx.click();
-  };
-  $('controlsPrev').onclick = () => { settings.controls = cycleControls(settings.controls, -1); saveSettingsNow(); renderSettings(); sfx.click(); };
-  $('controlsNext').onclick = () => { settings.controls = cycleControls(settings.controls, 1); saveSettingsNow(); renderSettings(); sfx.click(); };
+  $('vibOn').onclick = () => { settings.vibration = true; saveSettingsNow(); renderSettings(); vibrate(60); sfx.click(); };
+  $('vibOff').onclick = () => { settings.vibration = false; saveSettingsNow(); renderSettings(); sfx.click(); };
+  document.querySelectorAll('.ctrlBtn').forEach(el => {
+    (el as HTMLElement).onclick = () => {
+      settings.controls = (el as HTMLElement).dataset.controls as Settings['controls'];
+      saveSettingsNow();
+      renderSettings();
+      sfx.click();
+    };
+  });
 
   // ---- results ----
   $('btnAgain').onclick = () => {
@@ -1997,6 +2075,8 @@ function wireUI() {
     sfx.click();
     const row = $('joinRow');
     row.classList.toggle('hidden');
+    // join row takes the room buttons' place in the layout (no overlap)
+    $('roomRow').classList.toggle('hidden', !row.classList.contains('hidden'));
     if (!$('joinRow').classList.contains('hidden')) ($('joinCode') as HTMLInputElement).focus();
   };
   $('btnJoinGo').onclick = async () => {
