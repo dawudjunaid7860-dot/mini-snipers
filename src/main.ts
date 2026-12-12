@@ -9,7 +9,9 @@ import { loadAllModels, cloneModel, modelBBox } from './assets';
 import { buildWorld, collideCircle, raycastWorld, hasLOS, litAmount, groundHeightAt, World } from './world';
 import { buildSniper } from './guns';
 import { buildOutfit, buildGear } from './gear';
-import { RANGE_TARGETS, RANGE_RADIUS, rangePoints, streakBonus, rangeTargetPose } from './range';
+import { RANGE_TARGETS, RANGE_RADIUS, rangePoints, streakBonus, rangeTargetPose, rangeDropAmount, rayDiscHit } from './range';
+import { pickHideSpot, scoredHideSpots } from './hide';
+import { aimDirection, scopedCameraPosition, scopedLookTarget } from './aim';
 import {
   GUNS, GunDef, loadSave, storeSave, gunById, SaveData,
   gunStats, gunRarity, SKINS, EMOTES, SkinDef, skinById, emoteById, tryBuy,
@@ -456,6 +458,10 @@ class Actor {
   upperAction: THREE.AnimationAction | null = null;
   curLower = '';
   torsoBone: THREE.Object3D | null = null;
+  torsoBaseRot = new THREE.Euler();
+  torsoBasePos = new THREE.Vector3();
+  headBone: THREE.Object3D | null = null;
+  headBaseRot = new THREE.Euler();
   gunGroup = new THREE.Group();
   ring: THREE.Mesh;
   glint: THREE.Sprite;
@@ -478,6 +484,9 @@ class Actor {
     stuckAt: 0,
     lastPos: new THREE.Vector3(),
     peekAt: 0,
+    hideScore: 0,
+    nextRelocateAt: 0,
+    quietRelocate: false,
     skill: 0.75 + Math.random() * 0.45,
   };
 
@@ -519,7 +528,15 @@ class Actor {
       if (a) this.lowerActions.set(n, a);
     }
     this.upperAction = null; // arms are posed directly (poseArms) for a true two-hand hold
-    group.traverse((o: any) => { if (o.name === 'torso') this.torsoBone = o; });
+    group.traverse((o: any) => {
+      if (o.name === 'torso') this.torsoBone = o;
+      if (o.name === 'head') this.headBone = o;
+    });
+    if (this.torsoBone) {
+      this.torsoBaseRot.copy(this.torsoBone.rotation);
+      this.torsoBasePos.copy(this.torsoBone.position);
+    }
+    if (this.headBone) this.headBaseRot.copy(this.headBone.rotation);
     // outfit + gear ride the rig bones
     const outfit = buildOutfit(outfitById(outfitId));
     if (outfit.children.length && this.torsoBone) this.torsoBone.add(outfit);
@@ -588,11 +605,8 @@ class Actor {
     return out.set(this.pos.x, this.pos.y + (this.crouching ? 1.05 : 1.55), this.pos.z);
   }
   aimDir(out = new THREE.Vector3()): THREE.Vector3 {
-    return out.set(
-      Math.sin(this.yaw) * Math.cos(this.pitch),
-      Math.sin(this.pitch),
-      Math.cos(this.yaw) * Math.cos(this.pitch),
-    ).normalize();
+    const d = aimDirection(this.yaw, this.pitch);
+    return out.set(d.x, d.y, d.z).normalize();
   }
   height(): number { return this.crouching ? 1.15 : 1.72; }
 
@@ -608,8 +622,13 @@ class Actor {
     const crouchDrop = this.crouching ? 0.3 : 0;
     const aimRaise = this.aiming ? 0.15 : 0;
     this.gunGroup.position.set(0.3, 0.95 + aimRaise - crouchDrop, 0.36);
-    this.ring.visible = this.alive;
-    this.nameSprite.visible = this.alive && !this.isLocal;
+    // Enemy name tags/rings must not give hiders away through cover:
+    // teammates always show; enemies only with line of sight nearby.
+    const sameTeam = !!local && local.role === this.role;
+    const enemyVisible = !!local && !sameTeam && this.pos.distanceTo(local.pos) < 42
+      && hasLOS(world, local.eyePos(new THREE.Vector3()), this.eyePos(new THREE.Vector3()));
+    this.ring.visible = this.alive && (this.isLocal || sameTeam || enemyVisible || !local);
+    this.nameSprite.visible = this.alive && !this.isLocal && (sameTeam || enemyVisible || !local);
     // animation state: full-body for emote/death, layered otherwise
     const fullBody = (this.emoteClip && this.alive) ? this.emoteClip : (!this.alive ? 'die' : '');
     if (fullBody) {
@@ -641,8 +660,19 @@ class Actor {
     this.mixer.update(dt);
     if (!fullBody) {
       poseArms(this.body, this.pitch);
-      // lean the torso with aim pitch so the hold tracks the barrel
-      if (this.torsoBone) this.torsoBone.rotation.x += -this.pitch * 0.35;
+      // Lean the torso with aim pitch so the hold tracks the barrel.
+      // ABSOLUTE from the rig base pose: the masked lower-body clips
+      // have no torso track to reset it, so the old `+=` accumulated
+      // every frame and characters somersaulted/spun on their own.
+      if (this.torsoBone) {
+        this.torsoBone.rotation.set(
+          this.torsoBaseRot.x - this.pitch * 0.35,
+          this.torsoBaseRot.y,
+          this.torsoBaseRot.z,
+        );
+        this.torsoBone.position.copy(this.torsoBasePos);
+      }
+      if (this.headBone) this.headBone.rotation.copy(this.headBaseRot);
     }
     // flashlight for seekers at night
     const fl = this.role === 'seeker' && this.alive ? nightT * 160 : 0;
@@ -880,6 +910,7 @@ function startRound() {
   // here). Host broadcasts the pick in the start message below so every
   // guest loads the identical map.
   rebuildWorld(randomMapId());
+  resetRangeDrop();
   buildRoster();
   const hiders = game.actors.filter(a => a.role === 'hider');
   const seekers = game.actors.filter(a => a.role === 'seeker');
@@ -896,9 +927,21 @@ function startRound() {
     a.rangeScore = 0; a.rangeHits = 0; a.rangeStreak = 0; a.emoteClip = '';
     a.input = emptyInput(); a.nextShotAt = 0; a.velY = 0;
     a.bot.state = a.role === 'hider' ? 'toHide' : 'caged';
-    a.bot.hideSpot.copy(world.hideSpots[Math.floor(Math.random() * world.hideSpots.length)]);
     a.bot.detect = 0; a.bot.seenId = '';
+    a.bot.peekAt = 0; a.bot.nextRelocateAt = 0; a.bot.quietRelocate = false;
     a.netPos.copy(a.pos); a.netYaw = a.yaw;
+  }
+  // AI hiders pick genuinely concealed spots: scored on cover, darkness,
+  // distance from the seeker range and escape routes, top-tier weighted
+  // random, spread out from each other (see src/hide.ts).
+  const takenSpots: THREE.Vector3[] = [];
+  for (const a of game.actors) {
+    if (a.isBot && a.role === 'hider') {
+      const pick = pickHideSpot(world, { from: a.pos, avoid: takenSpots });
+      a.bot.hideSpot.copy(pick.spot);
+      a.bot.hideScore = Math.round(pick.total);
+      takenSpots.push(pick.spot.clone());
+    }
   }
   game.phase = 'hide';
   // Role spinner runs first; the hide clock includes it, so nobody loses
@@ -941,10 +984,24 @@ function rayActorHit(origin: THREE.Vector3, dir: THREE.Vector3, a: Actor): numbe
   return c1.distanceTo(c2) <= 0.44 ? s : Infinity;
 }
 
-function fireShot(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3) {
+interface LastShot {
+  at: number; shooterId: string; kind: 'hunt' | 'range' | 'predicted';
+  origin: [number, number, number]; dir: [number, number, number];
+  end: [number, number, number]; hit: boolean; centerDist: number | null;
+}
+let lastShot: LastShot | null = null;
+function recordShot(kind: LastShot['kind'], shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3, end: THREE.Vector3, hit: boolean, centerDist: number | null = null) {
+  lastShot = {
+    at: nowS(), shooterId: shooter.id, kind,
+    origin: [origin.x, origin.y, origin.z], dir: [dir.x, dir.y, dir.z],
+    end: [end.x, end.y, end.z], hit, centerDist,
+  };
+}
+
+function fireShot(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3): boolean {
   const now = nowS();
-  if (!shooter.alive || now < shooter.nextShotAt) return;
-  if (game.phase !== 'hunt') return;
+  if (!shooter.alive || now < shooter.nextShotAt) return false;
+  if (game.phase !== 'hunt') return false;
   shooter.nextShotAt = now + shooter.gun.reload;
   const wallDist = raycastWorld(world, origin, dir, 220);
   let bestDist = wallDist;
@@ -955,6 +1012,7 @@ function fireShot(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3) {
     if (d < bestDist) { bestDist = d; victim = a; }
   }
   const end = origin.clone().addScaledVector(dir, Math.min(bestDist, 160));
+  recordShot('hunt', shooter, origin, dir, end, victim !== null);
   const muzzle = shooter.eyePos(new THREE.Vector3()).addScaledVector(dir, 0.7);
   muzzle.y -= 0.18;
   applyShotFx(shooter, muzzle, end, victim !== null);
@@ -964,7 +1022,7 @@ function fireShot(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3) {
       a.bot.lastSeenPos.copy(shooter.pos);
       a.bot.lastSeenAt = now;
       if (a.role === 'seeker') a.bot.state = 'investigate';
-      else if (a.bot.state === 'hidden') a.bot.peekAt = now + 0.4 + Math.random();
+      else if (a.bot.state === 'hidden') a.bot.peekAt = now + 5 + Math.random() * 6;
     }
   }
   let infected = false;
@@ -1016,6 +1074,7 @@ function fireShot(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3) {
       infected, victimRole: victim?.role || null,
     });
   }
+  return true;
 }
 
 function applyShotFx(shooter: Actor, muzzle: THREE.Vector3, end: THREE.Vector3, hit: boolean) {
@@ -1048,15 +1107,47 @@ const rangeGroup = new THREE.Group();
 scene.add(rangeGroup);
 const rangeMeshes: THREE.Group[] = [];
 const rangeCooldownUntil = new Array(RANGE_TARGETS).fill(0);
+// Hunt-start drop: walls/targets sink away over ~1s (world.setRangeDrop
+// handles the structures + colliders; this group carries the targets).
+let rangeDropStartedAt: number | null = null;
+let rangeDropAmt = 0;
+function resetRangeDrop() {
+  rangeDropStartedAt = null;
+  rangeDropAmt = 0;
+  rangeGroup.position.y = 0;
+  rangeGroup.visible = game.phase === 'hide';
+  if (world) world.setRangeDrop(0);
+}
+function beginRangeDrop() {
+  if (rangeDropStartedAt !== null) return;
+  rangeDropStartedAt = nowS();
+  updateRangeDrop();
+}
+function updateRangeDrop(now = nowS()) {
+  if (rangeDropStartedAt === null) {
+    rangeDropAmt = 0;
+    rangeGroup.position.y = 0;
+    if (world && world.rangeDrop !== 0) world.setRangeDrop(0);
+    return;
+  }
+  rangeDropAmt = rangeDropAmount(now - rangeDropStartedAt);
+  rangeGroup.position.y = -4.4 * rangeDropAmt;
+  if (world) world.setRangeDrop(rangeDropAmt);
+}
 function buildRangeTargets() {
   if (rangeMeshes.length) return;
   const ringCols = [0xffffff, 0x2b9fff, 0xff5964, 0xffd23f];
   for (let i = 0; i < RANGE_TARGETS; i++) {
     const t = new THREE.Group();
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.5, 8),
-      new THREE.MeshStandardMaterial({ color: 0x8d94a6, roughness: 0.5, metalness: 0.5 }));
-    pole.position.y = -0.95;
-    t.add(pole);
+    // wall mount: slider block + arm back to the backstop (no floating disc)
+    const mountMat = new THREE.MeshStandardMaterial({ color: 0x8d94a6, roughness: 0.5, metalness: 0.5 });
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.42, 8), mountMat);
+    arm.rotation.x = Math.PI / 2;
+    arm.position.z = -0.2;
+    t.add(arm);
+    const slider = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.1), mountMat);
+    slider.position.z = -0.42;
+    t.add(slider);
     // concentric rings, bullseye in front
     const radii = [RANGE_RADIUS, RANGE_RADIUS * 0.72, RANGE_RADIUS * 0.45, RANGE_RADIUS * 0.2];
     radii.forEach((r, ri) => {
@@ -1077,7 +1168,8 @@ function hideElapsed(): number {
 }
 function updateRangeTargets() {
   buildRangeTargets();
-  const show = game.phase === 'hide';
+  const dropping = rangeDropStartedAt !== null && rangeDropAmt < 1;
+  const show = (game.phase === 'hide' || dropping) && game.phase !== 'menu' && game.phase !== 'lobby';
   rangeGroup.visible = show;
   if (!show) return;
   const elapsed = hideElapsed();
@@ -1092,9 +1184,10 @@ function updateRangeTargets() {
     mesh.rotation.z = cooling ? 0.7 : 0;
   }
 }
-function fireRange(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3) {
+function fireRange(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3): boolean {
   const now = nowS();
-  if (!shooter.alive || now < shooter.nextShotAt) return;
+  if (!shooter.alive || now < shooter.nextShotAt) return false;
+  if (game.phase !== 'hide' || shooter.role !== 'seeker') return false;
   shooter.nextShotAt = now + shooter.gun.reload;
   const elapsed = hideElapsed();
   let bestIdx = -1;
@@ -1103,19 +1196,16 @@ function fireRange(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3) {
   for (let i = 0; i < RANGE_TARGETS; i++) {
     if (now < rangeCooldownUntil[i]) continue;
     const pose = rangeTargetPose(i, elapsed);
-    const center = new THREE.Vector3(pose.x, pose.y, pose.z);
-    const to = new THREE.Vector3().subVectors(center, origin);
-    const along = to.dot(dir);
-    if (along < 0) continue;
-    const closest = origin.clone().addScaledVector(dir, along);
-    const centerDist = closest.distanceTo(center);
-    if (centerDist <= RANGE_RADIUS && along < bestDist) {
-      bestDist = along; bestIdx = i; bestCenterDist = centerDist;
+    const hit = rayDiscHit(origin, dir, pose, RANGE_RADIUS);
+    if (hit && hit.dist < bestDist) {
+      bestDist = hit.dist; bestIdx = i; bestCenterDist = hit.centerDist;
     }
   }
   const wallDist = raycastWorld(world, origin, dir, 60);
+  if (wallDist < bestDist) { bestIdx = -1; bestCenterDist = Infinity; }
   const endDist = bestIdx >= 0 ? bestDist : Math.min(wallDist, 40);
   const end = origin.clone().addScaledVector(dir, endDist);
+  recordShot('range', shooter, origin, dir, end, bestIdx >= 0, bestIdx >= 0 ? bestCenterDist : null);
   const muzzle = shooter.eyePos(new THREE.Vector3()).addScaledVector(dir, 0.7);
   muzzle.y -= 0.25;
   applyShotFx(shooter, muzzle, end, bestIdx >= 0);
@@ -1144,7 +1234,35 @@ function fireRange(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3) {
     if (mode === 'host' && !shooter.isLocal) net.send(shooter.id, { t: 'rangemiss' });
     if (shooter.isLocal) updateRangeHud();
   }
+  return true;
 }
+
+/** Where a shot from origin along dir lands (for crosshair/laser/prediction). */
+function shotImpact(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3): { dist: number; end: THREE.Vector3; hit: boolean; centerDist: number | null } {
+  const maxDist = game.phase === 'hide' ? 60 : 220;
+  let best = raycastWorld(world, origin, dir, maxDist);
+  let hit = false;
+  let centerDist: number | null = null;
+  if (game.phase === 'hide' && shooter.role === 'seeker') {
+    const elapsed = hideElapsed();
+    const now = nowS();
+    for (let i = 0; i < RANGE_TARGETS; i++) {
+      if (now < rangeCooldownUntil[i]) continue;
+      const pose = rangeTargetPose(i, elapsed);
+      const disc = rayDiscHit(origin, dir, pose, RANGE_RADIUS);
+      if (disc && disc.dist < best) { best = disc.dist; hit = true; centerDist = disc.centerDist; }
+    }
+  } else if (game.phase === 'hunt') {
+    for (const a of game.actors) {
+      if (a === shooter || !a.alive || a.role === shooter.role) continue;
+      const d = rayActorHit(origin, dir, a);
+      if (d < best) { best = d; hit = true; }
+    }
+  }
+  const dist = Math.min(Number.isFinite(best) ? best : 160, 160);
+  return { dist, end: origin.clone().addScaledVector(dir, dist), hit, centerDist };
+}
+
 function updateRangeHud() {
   const me = localActor();
   const el = document.getElementById('rangeHud');
@@ -1220,6 +1338,7 @@ function simulate(dt: number) {
   if (game.phase === 'hide' && now >= game.phaseEndsAt) {
     game.phase = 'hunt';
     game.phaseEndsAt = now + modeById(game.mode).huntTime;
+    beginRangeDrop(); // walls drop, range disappears, seekers released
     banner('NIGHT FALLS');
     centerMsg(game.mode === 'infected'
       ? 'Seekers released. Do not get infected.'
@@ -1319,21 +1438,17 @@ function stepActor(a: Actor, dt: number, now: number) {
     a.pos.x = THREE.MathUtils.clamp(a.pos.x, -7.6, 7.6);
     a.pos.z = THREE.MathUtils.clamp(a.pos.z, 50.1, 58.7);
   }
-  // firing
+  // firing (bots + guest inputs on the host; the local player's own
+  // press fires instantly in requestLocalFire, never through here)
   if (inp.fire) {
     inp.fire = false;
-    if (game.phase === 'hunt') {
-      const origin = a.eyePos(new THREE.Vector3());
-      fireShot(a, origin, a.aimDir(new THREE.Vector3()));
-      if (a.isLocal) setTimeout(() => sfx.reload(), 260);
-    } else if (game.phase === 'hide' && a.role === 'seeker') {
-      // Target range: seekers practice for bonus coins while hiders hide.
-      const origin = a.eyePos(new THREE.Vector3());
-      fireRange(a, origin, a.aimDir(new THREE.Vector3()));
-      if (a.isLocal) setTimeout(() => sfx.reload(), 260);
-    } else if (a.isLocal && game.phase === 'hide') {
-      centerMsg('Guns unlock at night. Keep hiding.', 1400);
-    }
+    const origin = a.eyePos(new THREE.Vector3());
+    const dir = a.aimDir(new THREE.Vector3());
+    let fired = false;
+    if (game.phase === 'hunt') fired = fireShot(a, origin, dir);
+    else if (game.phase === 'hide' && a.role === 'seeker') fired = fireRange(a, origin, dir);
+    else if (a.isLocal && game.phase === 'hide') centerMsg('Guns unlock at night. Keep hiding.', 1400);
+    if (fired && a.isLocal) setTimeout(() => sfx.reload(), 260);
   }
 }
 
@@ -1408,7 +1523,9 @@ function botCanSee(a: Actor, target: Actor, now: number): boolean {
   if (!target.alive) return false;
   const dist = a.pos.distanceTo(target.pos);
   const lit = litAmount(world, target.pos);
-  const range = 30 + lit * 40; // dark = hard to spot, lit = easy
+  let range = 30 + lit * 40; // dark = hard to spot, lit = easy
+  if (target.crouching && !target.moving) range *= 0.7; // frozen in cover
+  if (target.aiming) range *= 1.18; // scope glint gives them away
   if (dist > range) return false;
   const to = new THREE.Vector3().subVectors(target.pos, a.pos); to.y = 0;
   const ang = Math.abs(angleDiff(Math.atan2(to.x, to.z), a.yaw));
@@ -1445,6 +1562,26 @@ function botAimAndShoot(a: Actor, target: Actor, dt: number, now: number) {
   }
 }
 
+/** Send an AI hider to a new scored spot, away from the threat. */
+function relocateHider(a: Actor, threat: Actor | null, now: number, quiet: boolean) {
+  const avoid = game.actors
+    .filter(e => e !== a && e.isBot && e.role === 'hider' && e.alive)
+    .map(e => e.bot.hideSpot.clone());
+  const pick = pickHideSpot(world, {
+    from: a.pos,
+    avoid,
+    threat: threat?.pos,
+    minThreatDist: quiet ? 24 : 32,
+    exclude: a.bot.hideSpot,
+  });
+  a.bot.hideSpot.copy(pick.spot);
+  a.bot.hideScore = Math.round(pick.total);
+  a.bot.state = 'flee';
+  a.bot.quietRelocate = quiet;
+  a.bot.peekAt = now + 6 + Math.random() * 7;
+  a.bot.nextRelocateAt = now + 22 + Math.random() * 14;
+}
+
 function botThink(a: Actor, dt: number, now: number) {
   const b = a.bot;
   a.input.fire = false;
@@ -1460,8 +1597,15 @@ function botThink(a: Actor, dt: number, now: number) {
     a.input.aim = false;
     if (a.role === 'hider') {
       const d = botNavigate(a, b.hideSpot, dt, true);
-      a.input.crouch = d < 1.2;
-      if (d < 1.2) { botStop(a); b.state = 'hidden'; }
+      a.input.crouch = d < 2.4;
+      if (d < 1.2) {
+        botStop(a);
+        if (b.state !== 'hidden') {
+          b.state = 'hidden';
+          b.peekAt = now + 7 + Math.random() * 8;
+          b.nextRelocateAt = now + 24 + Math.random() * 16;
+        }
+      }
     } else {
       // Seeker bots use the target range too — aim at a moving target
       // and fire now and then (host scores it like a human).
@@ -1522,7 +1666,7 @@ function botThink(a: Actor, dt: number, now: number) {
     if (now >= b.repathAt || a.pos.distanceTo(b.target) < 2) {
       b.target.copy(world.patrolPoints[Math.floor(Math.random() * world.patrolPoints.length)]);
       // bias patrol toward hiding areas sometimes
-      if (Math.random() < 0.4) b.target.copy(world.hideSpots[Math.floor(Math.random() * world.hideSpots.length)]);
+      if (Math.random() < 0.45) b.target.copy(pickHideSpot(world, { from: a.pos }).spot);
       b.repathAt = now + 9 + Math.random() * 6;
     }
     botNavigate(a, b.target, dt, Math.random() < 0.5);
@@ -1534,36 +1678,64 @@ function botThink(a: Actor, dt: number, now: number) {
     .filter(e => botCanSee(a, e, now) || a.pos.distanceTo(e.pos) < 9)
     .sort((x, y) => a.pos.distanceTo(x.pos) - a.pos.distanceTo(y.pos))[0];
   const recentlyHurt = now - a.lastHurtAt < 2.5;
+  const threatDist = threat ? a.pos.distanceTo(threat.pos) : Infinity;
+  const threatSeesMe = !!threat && botCanSee(threat, a, now);
+  const threatLooking = !!threat && threatDist < 55
+    && Math.abs(angleDiff(Math.atan2(a.pos.x - threat.pos.x, a.pos.z - threat.pos.z), threat.yaw)) < 0.38
+    && hasLOS(world, threat.eyePos(new THREE.Vector3()), a.eyePos(new THREE.Vector3()));
+
   if (b.state === 'flee') {
-    const d = botNavigate(a, b.hideSpot, dt, true);
+    // Quiet relocate = crouch-walk in shadow; urgent flee = sprint.
+    const urgent = !b.quietRelocate || recentlyHurt || threatDist < 10;
+    const d = botNavigate(a, b.hideSpot, dt, urgent);
     a.input.aim = false;
-    a.input.crouch = false;
-    if (d < 1.4) b.state = 'hidden';
+    a.input.crouch = !urgent || d < 2.2;
+    if (d < 1.4) {
+      botStop(a);
+      b.state = 'hidden';
+      b.quietRelocate = false;
+      b.peekAt = Math.max(b.peekAt, now + 6 + Math.random() * 7);
+    }
     return;
   }
-  if (threat && (recentlyHurt || a.pos.distanceTo(threat.pos) < 8)) {
-    // run to a far hide spot
-    const far = world.hideSpots.filter(s => s.distanceTo(threat.pos) > 34);
-    b.hideSpot.copy(far.length ? far[Math.floor(Math.random() * far.length)] : world.hideSpots[0]);
-    b.state = 'flee';
+  // Shot/hurt or a seeker right on top of them: sprint to a far scored spot.
+  if (threat && (recentlyHurt || threatDist < 7.5)) {
+    relocateHider(a, threat, now, false);
     return;
   }
-  if (threat && botCanSee(a, threat, now) && a.pos.distanceTo(threat.pos) < 48) {
-    // fight back from cover
+  // Seeker near or looking their way: freeze crouched, no aiming
+  // (aiming = scope glint = spotted). Movement is what gets hiders caught.
+  if (threat && (threatDist < 19 || threatLooking)) {
     botStop(a);
+    a.input.aim = false;
     a.input.crouch = true;
-    if (now >= b.peekAt) botAimAndShoot(a, threat, dt, now);
-    else a.input.aim = true;
+    // Fight back only when cornered, close, and the peek timer allows —
+    // one shot, then slip away to a new spot.
+    if (threatDist < 15 && botCanSee(a, threat, now) && now >= b.peekAt && now >= b.aimUntil) {
+      botAimAndShoot(a, threat, dt, now);
+      if (a.input.fire) {
+        b.peekAt = now + 9 + Math.random() * 8;
+        relocateHider(a, threat, now, threatDist > 10);
+      }
+    }
     return;
   }
-  // stay hidden, crouch, watch
+  // Shot at recently (heard nearby fire) or spot gone stale: relocate
+  // quietly while no seeker is watching.
+  const heardShots = now - b.lastSeenAt < 1.2 && b.lastSeenPos.distanceTo(a.pos) < 26;
+  if ((heardShots && !threatSeesMe) || (now >= b.nextRelocateAt && b.nextRelocateAt > 0 && threatDist > 30)) {
+    relocateHider(a, threat, now, true);
+    return;
+  }
+  // Stay hidden: crouched, still, slow watch sweep. No glint.
   botStop(a);
   a.input.aim = false;
   a.input.crouch = true;
-  a.input.yaw += Math.sin(now * 0.45 + a.pos.z) * dt * 0.35;
+  a.input.yaw += Math.sin(now * 0.32 + a.pos.z) * dt * 0.22;
   if (a.pos.distanceTo(b.hideSpot) > 2.5) {
-    const d = botNavigate(a, b.hideSpot, dt, true);
-    a.input.crouch = d < 1.4;
+    const d = botNavigate(a, b.hideSpot, dt, false);
+    a.input.crouch = d < 2.4;
+    if (d < 1.4) b.state = 'hidden';
   }
 }
 
@@ -1572,8 +1744,11 @@ const keys = new Set<string>();
 const look = { yaw: Math.PI, pitch: 0 };
 let aiming = false;
 let crouchToggle = false;
-let fireQueued = false;
 let jumpQueued = false;
+let guestInputAt = 0;
+let guestPendingJump = false;
+let lastDryClick = 0;
+let predictedShotAt = -99;
 const joy = { x: 0, y: 0, active: false };
 
 addEventListener('keydown', (e) => {
@@ -1596,8 +1771,13 @@ document.addEventListener('mousemove', (e) => {
   look.pitch = THREE.MathUtils.clamp(look.pitch - e.movementY * sens, -1.25, 1.25);
 });
 document.addEventListener('mousedown', (e) => {
-  if (document.pointerLockElement !== canvas) return;
-  if (e.button === 0) fireQueued = true;
+  if (isTouch) return; // touch uses touchstart; ignore synthesized mouse
+  const locked = document.pointerLockElement === canvas;
+  if (!locked && e.target !== canvas) return;
+  // Fire on press-down, synchronously — never on click/release, never
+  // queued for the next frame. (The click that follows still grabs
+  // pointer lock via the canvas click handler above.)
+  if (e.button === 0) requestLocalFire();
   if (e.button === 2) aiming = true;
 });
 document.addEventListener('mouseup', (e) => { if (e.button === 2) aiming = false; });
@@ -1653,7 +1833,7 @@ function setupTouch() {
     el.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); down(); }, { passive: false });
     if (up) el.addEventListener('touchend', (e) => { e.preventDefault(); up(); }, { passive: false });
   };
-  bindBtn('btnFire', () => { fireQueued = true; });
+  bindBtn('btnFire', () => { requestLocalFire(); }); // touchstart = instant shot
   bindBtn('btnAim', () => {
     aiming = !aiming;
     $('btnAim').classList.toggle('on', aiming);
@@ -1662,7 +1842,7 @@ function setupTouch() {
   bindBtn('btnCrouch', () => { crouchToggle = !crouchToggle; });
 }
 
-function readLocalInput(): InputState {
+function currentLocalInput(fire = false): InputState {
   let mx = 0, mz = 0;
   if (keys.has('KeyW') || keys.has('ArrowUp')) mz += 1;
   if (keys.has('KeyS') || keys.has('ArrowDown')) mz -= 1;
@@ -1672,12 +1852,66 @@ function readLocalInput(): InputState {
   const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || (joy.active && Math.hypot(joy.x, joy.y) > 0.92);
   const inp: InputState = {
     mx, mz, yaw: look.yaw, pitch: look.pitch,
-    aim: aiming, fire: fireQueued, jump: jumpQueued,
+    aim: aiming, fire, jump: jumpQueued,
     crouch: crouchToggle || keys.has('ControlLeft'), sprint,
   };
-  fireQueued = false;
   jumpQueued = false;
   return inp;
+}
+function readLocalInput(): InputState {
+  return currentLocalInput(false);
+}
+
+/**
+ * Instant fire: called directly from touchstart (FIRE button) and
+ * mousedown (left button). The shot leaves in the same event handler —
+ * no frame queue, no release/click wait, no animation gate. Bolt/reload
+ * timing between shots is unchanged; holding FIRE does not auto-repeat
+ * (one shot per press, bolt-action).
+ */
+function requestLocalFire(): boolean {
+  if (spinnerActive) return false;
+  const me = localActor();
+  if (!me || !me.alive) return false;
+  if (game.phase !== 'hunt' && game.phase !== 'hide') return false;
+  // Sync the actor to the exact look state at press time so the shot
+  // ray is the crosshair/reticle ray right now, not last frame's.
+  me.yaw = look.yaw;
+  me.pitch = THREE.MathUtils.clamp(look.pitch, -1.25, 1.25);
+  me.crouching = crouchToggle || keys.has('ControlLeft');
+  me.aiming = aiming && (game.phase === 'hunt' || (game.phase === 'hide' && me.role === 'seeker'));
+  if (game.phase === 'hide' && me.role !== 'seeker') {
+    centerMsg('Guns unlock at night. Keep hiding.', 1400);
+    return false;
+  }
+  const now = nowS();
+  if (now < me.nextShotAt) {
+    if (now - lastDryClick > 0.22) { lastDryClick = now; sfx.dryClick(); }
+    return false;
+  }
+  const origin = me.eyePos(new THREE.Vector3());
+  const dir = me.aimDir(new THREE.Vector3());
+  if (mode === 'guest') {
+    // Send the fire input to the host immediately (not on the 20Hz
+    // input tick) and predict the local tracer/sound in the same
+    // instant; the host still confirms the actual hit.
+    const inp = currentLocalInput(true);
+    me.input = inp;
+    net.send('host', { t: 'input', input: inp });
+    guestInputAt = now;
+    me.nextShotAt = now + me.gun.reload;
+    predictedShotAt = now;
+    const impact = shotImpact(me, origin, dir);
+    recordShot('predicted', me, origin, dir, impact.end, impact.hit, impact.centerDist);
+    const muzzle = origin.clone().addScaledVector(dir, 0.7);
+    muzzle.y -= game.phase === 'hide' ? 0.25 : 0.18;
+    applyShotFx(me, muzzle, impact.end, impact.hit);
+    setTimeout(() => sfx.reload(), 260);
+    return true;
+  }
+  const fired = game.phase === 'hunt' ? fireShot(me, origin, dir) : fireRange(me, origin, dir);
+  if (fired) setTimeout(() => sfx.reload(), 260);
+  return fired;
 }
 
 /** Sniper scope overlay + HUD chrome fade, in sync with the FOV zoom. */
@@ -1713,17 +1947,25 @@ function updateCamera(dt: number) {
   $('crosshair').style.opacity = scoped ? '0' : '1';
 
   const head = me.eyePos(new THREE.Vector3());
-  const dir = new THREE.Vector3(
-    Math.sin(look.yaw) * Math.cos(look.pitch),
-    Math.sin(look.pitch),
-    Math.cos(look.yaw) * Math.cos(look.pitch),
-  );
-  if (aiming && me.alive) {
-    // over-the-shoulder scope view
+  const aim = aimDirection(look.yaw, look.pitch);
+  const dir = new THREE.Vector3(aim.x, aim.y, aim.z);
+  if (scoped) {
+    // True scope view: camera ON the shot line (eye -> aim direction),
+    // looking straight down it. The reticle's red center dot is screen
+    // center, so scoped shots land exactly on the dot at any range.
+    // (The old over-the-shoulder offset made the reticle lie by ~0.55m.)
+    const pos = scopedCameraPosition(head, dir);
+    const target = scopedLookTarget(head, dir);
+    camera.position.set(pos.x, pos.y, pos.z);
+    camera.lookAt(target.x, target.y, target.z);
+  } else if (aiming && me.alive) {
+    // Aiming without the scope overlay (hider during hide): over the
+    // shoulder, but converged on the exact impact point so the
+    // crosshair still tells the truth.
     const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
     camera.position.copy(head).addScaledVector(right, 0.55).addScaledVector(dir, -1.1);
     camera.position.y += 0.12;
-    camera.lookAt(camera.position.clone().add(dir));
+    camera.lookAt(shotImpact(me, head, dir).end);
   } else {
     const dist = 6.4;
     const back = new THREE.Vector3(Math.sin(look.yaw), 0, Math.cos(look.yaw));
@@ -1735,7 +1977,9 @@ function updateCamera(dt: number) {
     const hit = raycastWorld(world, head, toCam.clone().normalize(), camDist);
     if (hit < camDist) desired.copy(head).addScaledVector(toCam.normalize(), Math.max(0.6, hit - 0.3));
     camera.position.lerp(desired, Math.min(1, dt * 18));
-    camera.lookAt(head.clone().addScaledVector(dir, 9));
+    // Converge on the exact impact point: crosshair center = where
+    // the shot will land, even from the third-person camera.
+    camera.lookAt(shotImpact(me, head, dir).end);
   }
   // laser sight
   updateLaser(me, head, dir);
@@ -1754,8 +1998,7 @@ function updateLaser(me: Actor, head: THREE.Vector3, dir: THREE.Vector3) {
   laserLine.visible = show;
   laserDot.visible = show;
   if (!show) return;
-  const d = Math.min(raycastWorld(world, head, dir, 160), 160);
-  const end = head.clone().addScaledVector(dir, d);
+  const end = shotImpact(me, head, dir).end;
   const start = head.clone().addScaledVector(dir, 0.8); start.y -= 0.18;
   laserGeo.setFromPoints([start, end]);
   laserDot.position.copy(end);
@@ -2737,6 +2980,7 @@ function wireNet() {
     } else if (msg.t === 'start') {
       if (msg.gameMode) game.mode = msg.gameMode;
       if (msg.map) rebuildWorld(msg.map);
+      resetRangeDrop();
       buildGuestRoster(msg.roster);
       game.phase = 'hide';
       game.phaseEndsAt = nowS() + msg.phaseEndsIn;
@@ -2749,6 +2993,7 @@ function wireNet() {
         centerMsg(me?.role === 'seeker' ? 'TARGET RANGE: shoot targets for bonus coins.' : 'RUN AND HIDE. 30 seconds.', 4200);
       });
     } else if (msg.t === 'state') {
+      if (msg.phase === 'hunt' && game.phase !== 'hunt') beginRangeDrop();
       game.phase = msg.phase;
       game.phaseEndsAt = nowS() + msg.endsIn;
       game.nightT = msg.nightT;
@@ -2769,6 +3014,7 @@ function wireNet() {
       if (msg.phase === 'hunt') {
         game.phase = 'hunt';
         game.phaseEndsAt = nowS() + msg.endsIn;
+        beginRangeDrop(); // walls drop here too, same moment as host
         banner('NIGHT FALLS');
         centerMsg(game.mode === 'infected'
           ? 'Seekers released. Do not get infected.'
@@ -2780,10 +3026,13 @@ function wireNet() {
     } else if (msg.t === 'shot') {
       const shooter = game.actors.find(x => x.id === msg.from);
       if (shooter) {
-        applyShotFx(shooter,
-          new THREE.Vector3(msg.fx, msg.fy, msg.fz),
-          new THREE.Vector3(msg.tx, msg.ty, msg.tz), msg.hit);
-        shooter.nextShotAt = nowS() + shooter.gun.reload;
+        const predicted = shooter.isLocal && nowS() - predictedShotAt < 1.5;
+        if (!predicted) {
+          applyShotFx(shooter,
+            new THREE.Vector3(msg.fx, msg.fy, msg.fz),
+            new THREE.Vector3(msg.tx, msg.ty, msg.tz), msg.hit);
+          shooter.nextShotAt = nowS() + shooter.gun.reload;
+        }
       }
       if (msg.victim) {
         const v = game.actors.find(x => x.id === msg.victim);
@@ -2849,10 +3098,6 @@ function buildGuestRoster(roster: any[]) {
 
 // ============================== Main loop ==============================
 let lastT = performance.now() / 1000;
-let guestInputAt = 0;
-let guestPendingFire = false;
-let guestPendingJump = false;
-let lastDryClick = 0;
 function loop() {
   requestAnimationFrame(loop);
   const now = performance.now() / 1000;
@@ -2886,11 +3131,6 @@ function loop() {
           }
         }
       }
-      // dry click when trying to fire during reload
-      if (fireQueued && meA && meA.alive && now < meA.nextShotAt &&
-          (game.phase === 'hunt' || (game.phase === 'hide' && meA.role === 'seeker'))) {
-        if (now - lastDryClick > 0.22) { lastDryClick = now; sfx.dryClick(); }
-      }
     }
   }
   if (inGame) {
@@ -2898,23 +3138,17 @@ function loop() {
     if (mode === 'guest') {
       // send input, predict own movement lightly, interpolate everyone
       const inp = readLocalInput();
-      // don't lose fire/jump edges between 20Hz sends
-      inp.fire = inp.fire || guestPendingFire;
+      // Fire is sent instantly on press (requestLocalFire); only the
+      // jump edge needs preserving between 20Hz sends.
       inp.jump = inp.jump || guestPendingJump;
-      guestPendingFire = inp.fire;
       guestPendingJump = inp.jump;
       if (me) {
         me.input = inp;
         me.yaw = inp.yaw; me.pitch = inp.pitch;
-        if (inp.fire && game.phase === 'hunt' && now >= me.nextShotAt) {
-          me.nextShotAt = now + me.gun.reload;
-          setTimeout(() => sfx.reload(), 260);
-        }
       }
       if (now - guestInputAt > 1 / 20) {
         guestInputAt = now;
         net.send('host', { t: 'input', input: inp });
-        guestPendingFire = false;
         guestPendingJump = false;
       }
       for (const a of game.actors) {
@@ -2927,6 +3161,9 @@ function loop() {
         sfx.sunsetWarn();
         centerMsg('Sunset… seekers release soon.', 2400);
       }
+      // Drop on the shared schedule, not just when the host's phase
+      // message lands, so every client sees the walls fall together.
+      if (game.phase === 'hide' && now >= game.phaseEndsAt) beginRangeDrop();
       if (game.phase === 'end') game.nightT = Math.max(0, game.nightT - dt / 4);
     } else if (!spinnerActive) {
       if (me) me.input = readLocalInput();
@@ -2940,6 +3177,7 @@ function loop() {
   }
   world.setNight(game.nightT);
   world.update(now, dt);
+  updateRangeDrop(now);
   updateRangeTargets();
   updateRangeHud();
   document.body.style.setProperty('--nightTint', String(game.nightT * 0.32));
@@ -2970,8 +3208,38 @@ function loop() {
 // Debug/testing hooks (harmless in production)
 (window as any).__ms = {
   game, save, settings, startRound, net, showRoleSpinner, rebuildWorld, setMode: (m: GameMode) => { game.mode = m; renderModePicker(); },
-  look, localActor, setAiming: (v: boolean) => { aiming = v; }, fire: () => { fireQueued = true; },
+  look, localActor, setAiming: (v: boolean) => { aiming = v; }, fire: () => requestLocalFire(),
+  lastShot: () => lastShot,
+  rangeTarget: (i: number) => rangeTargetPose(i, hideElapsed()),
+  modelSize: (name: string) => { const b = modelBBox(name); return [+(b.max.x-b.min.x).toFixed(2), +(b.max.y-b.min.y).toFixed(2), +(b.max.z-b.min.z).toFixed(2)]; },
+  rangeState: () => ({
+    amount: rangeDropAmt, started: rangeDropStartedAt !== null,
+    targetsVisible: rangeGroup.visible, targetsY: rangeGroup.position.y,
+    worldAmount: world ? world.rangeDrop : null,
+    colliders: world ? world.colliders
+      .filter(c => c.minZ >= 48.6 && c.maxZ <= 59.3 && Math.abs(c.minX) <= 8.7 && Math.abs(c.maxX) <= 8.7)
+      .map(c => ({ h: +c.h.toFixed(3), ghost: !!c.ghost })) : [],
+  }),
+  cameraState: () => {
+    const d = camera.getWorldDirection(new THREE.Vector3());
+    return { pos: [camera.position.x, camera.position.y, camera.position.z], dir: [d.x, d.y, d.z], fov: camera.fov };
+  },
+  hideSpots: () => scoredHideSpots(world).map(c => ({
+    x: +c.spot.x.toFixed(1), y: +c.spot.y.toFixed(1), z: +c.spot.z.toFixed(1),
+    total: +c.total.toFixed(1), cover: +c.cover.toFixed(1), darkness: +c.darkness.toFixed(1),
+    lit: +c.lit.toFixed(2), roof: c.roof, blockedDirs: c.blockedDirs, clearDirs: c.clearDirs,
+  })),
   audioState: () => ({ ctx: audioCtx?.state || 'none', amb: ambStarted, music: !!musicTimer }),
   setPhaseEndsIn: (s: number) => { game.phaseEndsAt = nowS() + s; },
-  actors: () => game.actors.map(a => ({ name: a.name, role: a.role, hp: a.hp, alive: a.alive, x: +a.pos.x.toFixed(1), z: +a.pos.z.toFixed(1), bot: a.isBot, state: a.bot.state })),
+  actors: () => game.actors.map(a => ({
+    name: a.name, role: a.role, hp: a.hp, alive: a.alive,
+    x: +a.pos.x.toFixed(2), y: +a.pos.y.toFixed(2), z: +a.pos.z.toFixed(2),
+    yaw: +a.yaw.toFixed(3), pitch: +a.pitch.toFixed(3),
+    moving: a.moving, anim: a.curLower || a.curAnim, bot: a.isBot, state: a.bot.state,
+    torsoX: a.torsoBone ? +a.torsoBone.rotation.x.toFixed(4) : null,
+    groupYaw: +a.group.rotation.y.toFixed(3),
+    crouching: a.crouching, aiming: a.aiming,
+    hideSpot: [+a.bot.hideSpot.x.toFixed(1), +a.bot.hideSpot.y.toFixed(1), +a.bot.hideSpot.z.toFixed(1)],
+    hideScore: a.bot.hideScore,
+  })),
 };

@@ -4,6 +4,42 @@
 
 export const RANGE_TARGETS = 5;
 export const RANGE_RADIUS = 0.42; // target disc radius in world units
+export const RANGE_DROP_SECS = 1; // walls sink away over ~1s at hunt start
+
+/** Drop progress 0..1 (smoothstep) for seconds since the drop began. */
+export function rangeDropAmount(elapsed: number): number {
+  const t = Math.min(1, Math.max(0, elapsed / RANGE_DROP_SECS));
+  return t * t * (3 - 2 * t);
+}
+
+export interface RayDiscHit {
+  dist: number;        // distance along the ray to the disc plane
+  centerDist: number;  // distance from disc center in the disc plane
+  point: { x: number; y: number; z: number };
+}
+
+/**
+ * Exact ray vs target disc (disc faces +/-Z). Uses the intersection
+ * with the disc plane — not closest approach — so a shot only counts
+ * if it truly passes through the visible disc, matching the reticle.
+ */
+export function rayDiscHit(
+  origin: { x: number; y: number; z: number },
+  dir: { x: number; y: number; z: number },
+  center: { x: number; y: number; z: number },
+  radius = RANGE_RADIUS,
+): RayDiscHit | null {
+  if (Math.abs(dir.z) < 1e-8) return null;
+  const dist = (center.z - origin.z) / dir.z;
+  if (dist < 0) return null;
+  const point = {
+    x: origin.x + dir.x * dist,
+    y: origin.y + dir.y * dist,
+    z: center.z,
+  };
+  const centerDist = Math.hypot(point.x - center.x, point.y - center.y);
+  return centerDist <= radius ? { dist, centerDist, point } : null;
+}
 
 /** Coins for a hit, by how close to the center the shot landed. */
 export function rangePoints(distFromCenter: number, radius = RANGE_RADIUS): number {

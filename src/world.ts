@@ -6,6 +6,9 @@ import { mapById } from './maps';
 
 export interface Collider {
   minX: number; maxX: number; minZ: number; maxZ: number; h: number;
+  // Ghost colliders no longer block movement but still block shots/LOS
+  // (the sinking target-range walls at hunt start).
+  ghost?: boolean;
 }
 
 export interface Platform { minX: number; maxX: number; minZ: number; maxZ: number; topY: number; }
@@ -25,6 +28,11 @@ export interface World {
   hiderSpawns: THREE.Vector3[];
   streetlights: THREE.Vector3[]; // lamp positions (for "lit" checks)
   setNight: (t: number) => void; // 0 = day, 1 = night
+  // Target range drop: 0 = walls up, 1 = sunk away and gone. Movement
+  // colliders release as soon as the drop starts; shot/LOS blocking
+  // tracks the sinking wall height until it is fully gone.
+  setRangeDrop: (amount: number) => void;
+  rangeDrop: number;
   update: (time: number, dt: number) => void; // clouds, blinking antenna, crystals
   setQuality: (level: 'low' | 'medium' | 'high') => void; // graphics tiers
   bounds: number;                // half-size of play area
@@ -36,17 +44,23 @@ const BOUNDS = 60;
 
 function addProp(
   world: World, name: string, x: number, z: number, rotY: number,
-  targetH: number, opts: { targetW?: number; collide?: boolean; shrink?: number; heightScale?: number; tint?: number; castShadow?: boolean } = {},
+  targetH: number, opts: { targetW?: number; collide?: boolean; shrink?: number; heightScale?: number; footprintScale?: number; tint?: number; tintMix?: number; castShadow?: boolean } = {},
 ): THREE.Group {
   const g = placeModel(name, targetH, opts.targetW || 0);
   // Stretch vertically for taller buildings without widening the footprint.
   if (opts.heightScale) g.scale.y = opts.heightScale;
+  // Or keep true proportions (doors/windows correct) and narrow the
+  // footprint so a tall building still fits its city block.
+  if (opts.footprintScale) { g.scale.x = opts.footprintScale; g.scale.z = opts.footprintScale; }
   if (opts.tint !== undefined) {
     const tintCol = new THREE.Color(opts.tint);
     g.traverse((o: any) => {
       if (o.isMesh && o.material) {
         o.material = o.material.clone();
-        if (o.material.color) o.material.color.multiply(tintCol);
+        if (o.material.color) {
+          if (opts.tintMix) o.material.color.lerp(tintCol, opts.tintMix);
+          else o.material.color.multiply(tintCol);
+        }
         if ('roughness' in o.material) o.material.roughness = 0.72;
       }
     });
@@ -58,8 +72,9 @@ function addProp(
   const size: THREE.Vector3 = g.userData.size;
   if (opts.collide !== false) {
     const shrink = opts.shrink ?? 0.92;
-    const hw = (Math.abs(Math.cos(rotY)) * size.x + Math.abs(Math.sin(rotY)) * size.z) / 2 * shrink;
-    const hd = (Math.abs(Math.sin(rotY)) * size.x + Math.abs(Math.cos(rotY)) * size.z) / 2 * shrink;
+    const fs = opts.footprintScale || 1;
+    const hw = (Math.abs(Math.cos(rotY)) * size.x + Math.abs(Math.sin(rotY)) * size.z) / 2 * shrink * fs;
+    const hd = (Math.abs(Math.sin(rotY)) * size.x + Math.abs(Math.cos(rotY)) * size.z) / 2 * shrink * fs;
     world.colliders.push({ minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd, h: size.y * (opts.heightScale || 1) });
   }
   return g;
@@ -73,7 +88,8 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     group, colliders: [], platforms: [], ramps: [], roofAccess: [], gravity: def.gravity,
     hideSpots: [], patrolPoints: [],
     seekerSpawn: new THREE.Vector3(0, 0, 55.5),
-    hiderSpawns: [], streetlights: [], setNight: () => {}, update: () => {}, setQuality: () => {}, bounds: BOUNDS,
+    hiderSpawns: [], streetlights: [], setNight: () => {}, setRangeDrop: () => {}, rangeDrop: 0,
+    update: () => {}, setQuality: () => {}, bounds: BOUNDS,
     sun: undefined as unknown as THREE.DirectionalLight,
     dispose: () => { scene.remove(group); },
   };
@@ -128,11 +144,18 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   let walkIdx = 0;
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     for (const [cx, cz, w, d] of [[18, 18, 24, 24], [51, 18, 18, 24], [18, 51, 24, 18], [51, 51, 18, 18]] as const) {
+      const curb = new THREE.Mesh(
+        new THREE.BoxGeometry(w + 0.55, 0.09, d + 0.55),
+        new THREE.MeshLambertMaterial({ color: 0x8d99ad }),
+      );
+      curb.position.set(sx * cx, 0.045, sz * cz);
+      curb.receiveShadow = true;
+      group.add(curb);
       const slab = new THREE.Mesh(
         new THREE.BoxGeometry(w, 0.07, d),
         new THREE.MeshLambertMaterial({ color: walkCols[walkIdx++ % walkCols.length] }),
       );
-      slab.position.set(sx * cx, 0.035, sz * cz);
+      slab.position.set(sx * cx, 0.085, sz * cz);
       slab.receiveShadow = true;
       group.add(slab);
     }
@@ -189,6 +212,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     [50, 50, 0, 15, 'sky', 2.2],
   ];
   let si = 0, hi = 0;
+  const buildingInfo: { x: number; z: number; rot: number; w: number; d: number; top: number; kind: string }[] = [];
   // Deliberate bright pastel palette so the city reads cheerful and cohesive.
   const buildingTints = def.buildingTints;
   blocks.forEach(([x, z, rot, h, kind, hs], bi) => {
@@ -198,7 +222,30 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     if (k === 'shop' && def.houseRatio > 0 && ((bi * 37) % 10) / 10 < def.houseRatio) k = 'house';
     const name = k === 'sky' ? 'building-skyscraper-a' : k === 'shop' ? shops[si++ % shops.length] : houses[hi++ % houses.length];
     const hh = k === 'house' && kind !== 'house' ? Math.min(h, 7.5) : h;
-    addProp(world, name, x, z, rot, hh, { shrink: 0.95, heightScale: hs * def.towerScale, tint: buildingTints[bi % buildingTints.length] });
+    // Full height with true proportions (no vertical stretch, so doors
+    // and windows stay person-sized); footprint narrowed to fit the block.
+    const fullH = hh * hs * def.towerScale;
+    const fs = Math.min(0.68, 1.02 / hs); // preserve block footprint
+    const g = addProp(world, name, x, z, rot, fullH, { shrink: 0.95, footprintScale: fs, tint: buildingTints[bi % buildingTints.length] });
+    const size: THREE.Vector3 = g.userData.size;
+    const bw = size.x * fs, bd = size.z * fs;
+    buildingInfo.push({ x, z, rot, w: bw, d: bd, top: fullH, kind: k });
+    // Ground plinth + roof cap so buildings sit on the block, not float
+    // or end in a raw cut edge.
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.7, 0.55, bd + 0.7),
+      new THREE.MeshStandardMaterial({ color: 0x9aa7ba, roughness: 0.85 }));
+    plinth.position.set(x, 0.27, z);
+    plinth.rotation.y = rot;
+    plinth.receiveShadow = true;
+    group.add(plinth);
+    if (k !== 'house') {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.94, 0.34, bd * 0.94),
+        new THREE.MeshStandardMaterial({ color: 0x707d94, roughness: 0.8 }));
+      cap.position.set(x, fullH + 0.05, z);
+      cap.rotation.y = rot;
+      cap.castShadow = true;
+      group.add(cap);
+    }
   });
 
   // ---------- Cover props ----------
@@ -209,15 +256,15 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     ['car-suv', 18, 39.4, Math.PI / 2], ['car-sedan', -18, -39.4, Math.PI / 2],
     ['car-hatchback', 52, -39.4, Math.PI / 2], ['car-suv', -52, 39.4, Math.PI / 2],
   ];
-  for (const [n, x, z, r] of cars) addProp(world, n, x, z, r, 1.55, { shrink: 0.9 });
+  for (const [n, x, z, r] of cars) addProp(world, n, x, z, r, n === 'car-suv' ? 1.72 : 1.48, { shrink: 0.9 });
 
   const crates: [number, number][] = [[-9, -9], [9, 9], [-9, 10], [10, -10], [-19, -13], [19, 13], [19, -23], [-19, 23], [44, -12], [-44, 12], [12, 44], [-12, -44], [55, 28], [-55, -28]];
   for (const [x, z] of crates) {
-    addProp(world, 'crate-medium', x, z, Math.random() * 0.6, 1.5, { shrink: 0.9, castShadow: false });
-    addProp(world, 'crate-small', x + 1.4, z + 0.6, 0.4, 1.0, { shrink: 0.9, castShadow: false });
+    addProp(world, 'crate-medium', x, z, Math.random() * 0.6, 1.08, { shrink: 0.9, castShadow: false, footprintScale: 0.62 });
+    addProp(world, 'crate-small', x + 1.15, z + 0.55, 0.4, 0.72, { shrink: 0.9, castShadow: false, footprintScale: 0.7 });
   }
   const dumpsters: [number, number, number][] = [[-19, -24, 0], [19, 24, Math.PI / 2], [44, 24, 0], [-44, -24, Math.PI / 2], [24, -44, 0], [-24, 44, Math.PI / 2]];
-  for (const [x, z, r] of dumpsters) addProp(world, 'dumpster', x, z, r, 1.5, { shrink: 0.92 });
+  for (const [x, z, r] of dumpsters) addProp(world, 'dumpster', x, z, r, 1.28, { shrink: 0.92, footprintScale: 0.8 });
 
   // Trees everywhere (trunk collider only)
   const treeSpots: [number, number][] = [
@@ -238,17 +285,17 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     treeSpots.push(...extra.slice(0, def.extraTrees));
   }
   treeSpots.forEach(([x, z], i) => {
-    addProp(world, i % 2 ? 'tree-large' : 'tree-small', x, z, i * 1.3, (i % 2 ? 4.6 : 3.4) * def.treeScale, { collide: false, tint: def.treeTint });
+    addProp(world, i % 2 ? 'tree-large' : 'tree-small', x, z, i * 1.3, (i % 2 ? 5.6 : 4.2) * def.treeScale, { collide: false, tint: def.treeTint, tintMix: def.id === 'city' || def.id === 'forest' ? 0 : 0.55 });
     world.colliders.push({ minX: x - 0.35, maxX: x + 0.35, minZ: z - 0.35, maxZ: z + 0.35, h: 3 });
   });
 
   // Fences + barriers + cones (low cover you can crouch behind)
   const fences: [number, number, number][] = [[-20, -10, 0], [20, 10, 0], [-10, 20, Math.PI / 2], [10, -20, Math.PI / 2], [46, 28, 0.7], [-46, -28, 0.7], [28, -46, 0], [-28, 46, Math.PI / 2]];
-  for (const [x, z, r] of fences) addProp(world, 'fence', x, z, r, 1.15, { targetW: 4.4, shrink: 0.95 });
+  for (const [x, z, r] of fences) addProp(world, 'fence', x, z, r, 1.18, { shrink: 0.95 });
   const barriers: [number, number, number][] = [[-14, 3.6, Math.PI / 2], [14, -3.6, Math.PI / 2], [3.6, 14, 0], [-3.6, -14, 0], [32.6, 18, 0], [-32.6, -18, 0], [18, 32.6, Math.PI / 2], [-18, -32.6, Math.PI / 2]];
-  for (const [x, z, r] of barriers) addProp(world, 'construction-barrier', x, z, r, 1.1, { shrink: 0.9 });
+  for (const [x, z, r] of barriers) addProp(world, 'construction-barrier', x, z, r, 1.02, { shrink: 0.9, footprintScale: 0.75 });
   [[-6, 6], [6, -6], [-6, -18], [18, 6], [6, 18], [-18, -6], [42, 42], [-42, -42], [42, -6], [-42, 6]].forEach(([x, z]) =>
-    addProp(world, 'construction-cone', x, z, 0, 0.75, { collide: false, castShadow: false }));
+    addProp(world, 'construction-cone', x, z, 0, 0.62, { collide: false, castShadow: false }));
 
   // Traffic lights at the crossroads
   [[7, 7], [-7, -7], [7, -7], [-7, 7], [43, 43], [-43, -43], [43, -43], [-43, 43]].forEach(([x, z], i) =>
@@ -322,7 +369,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     ac.castShadow = true; ac.receiveShadow = true;
     group.add(ac);
     world.colliders.push({ minX: gr.x - 3.45, maxX: gr.x - 1.75, minZ: ac.position.z - 0.65, maxZ: ac.position.z + 0.65, h: ROOF_H + 1.18 });
-    addProp(world, 'crate-medium', gr.x + 2.7, gr.z + 1.4 * gr.rampDir, 0.3, 1.1, { collide: false, castShadow: false })
+    addProp(world, 'crate-medium', gr.x + 2.7, gr.z + 1.4 * gr.rampDir, 0.3, 0.95, { collide: false, castShadow: false, footprintScale: 0.62 })
       .position.y = ROOF_H + 0.22;
     world.colliders.push({ minX: gr.x + 2.1, maxX: gr.x + 3.3, minZ: gr.z + 1.4 * gr.rampDir - 0.6, maxZ: gr.z + 1.4 * gr.rampDir + 0.6, h: ROOF_H + 1.1 });
     // ramp: wedge from ground up to the roof edge (walkable slope)
@@ -351,6 +398,15 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
       rail.position.set(gr.x + sx * (rampW / 2), (ROOF_H + 0.22) / 2 + 0.55, (rampMinZ + rampMaxZ) / 2);
       rail.rotation.x = gr.rampDir * Math.atan2(ROOF_H + 0.22, rampLen);
       group.add(rail);
+      // posts from the ramp surface up to the rail (no floating bars)
+      for (const f of [0.08, 0.5, 0.92]) {
+        const pz = rampMinZ + (rampMaxZ - rampMinZ) * f;
+        const slopeY = gr.rampDir > 0 ? (1 - f) * (ROOF_H + 0.22) : f * (ROOF_H + 0.22);
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.62, 0.11),
+          new THREE.MeshStandardMaterial({ color: 0xd9a91f, roughness: 0.55 }));
+        post.position.set(gr.x + sx * (rampW / 2), slopeY + 0.28, pz);
+        group.add(post);
+      }
     }
     const spot = new THREE.Vector3(gr.x + 1.6, ROOF_H + 0.22, gr.z - 1.8 * gr.rampDir);
     world.roofAccess.push({
@@ -364,12 +420,19 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   // While hiders hide, seekers shoot moving targets on this wall for
   // bonus coins (src/range.ts). The solid backstop also blocks the
   // seekers' view of the city during the hide phase — fair and fun.
+  const rangeGroup = new THREE.Group();
+  group.add(rangeGroup);
+  const rangeColliders: { c: Collider; h: number }[] = [];
+  const addRangeCollider = (c: Collider) => {
+    world.colliders.push(c);
+    rangeColliders.push({ c, h: c.h });
+  };
   const rangeWall = new THREE.Mesh(new THREE.BoxGeometry(17, 3.6, 0.5),
     new THREE.MeshStandardMaterial({ color: 0x2b3a67, roughness: 0.8 }));
   rangeWall.position.set(0, 1.8, 48.9);
   rangeWall.castShadow = true; rangeWall.receiveShadow = true;
-  group.add(rangeWall);
-  world.colliders.push({ minX: -8.5, maxX: 8.5, minZ: 48.65, maxZ: 49.15, h: 3.6 });
+  rangeGroup.add(rangeWall);
+  addRangeCollider({ minX: -8.5, maxX: 8.5, minZ: 48.65, maxZ: 49.15, h: 3.6 });
   const rangeSign = (() => {
     const c = document.createElement('canvas'); c.width = 1024; c.height = 128;
     const g2 = c.getContext('2d')!;
@@ -382,30 +445,45 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     tex.colorSpace = THREE.SRGBColorSpace;
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.12),
       new THREE.MeshBasicMaterial({ map: tex }));
-    sign.position.set(0, 3.15, 49.17);
+    sign.position.set(0, 2.92, 49.17);
     return sign;
   })();
-  group.add(rangeSign);
+  rangeGroup.add(rangeSign);
   for (const sx of [-1, 1]) {
     const side = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.6, 10.5),
       new THREE.MeshStandardMaterial({ color: 0x3a4a7a, roughness: 0.85 }));
     side.position.set(sx * 8.5, 1.3, 54);
     side.castShadow = true; side.receiveShadow = true;
-    group.add(side);
-    world.colliders.push({ minX: sx * 8.5 - 0.2, maxX: sx * 8.5 + 0.2, minZ: 48.75, maxZ: 59.25, h: 2.6 });
+    rangeGroup.add(side);
+    addRangeCollider({ minX: sx * 8.5 - 0.2, maxX: sx * 8.5 + 0.2, minZ: 48.75, maxZ: 59.25, h: 2.6 });
   }
   // range floor mat + lane stripes
   const rangeFloor = new THREE.Mesh(new THREE.BoxGeometry(16.6, 0.06, 10.2),
     new THREE.MeshLambertMaterial({ color: 0x35477d }));
   rangeFloor.position.set(0, 0.03, 54);
   rangeFloor.receiveShadow = true;
-  group.add(rangeFloor);
+  rangeGroup.add(rangeFloor);
   for (let i = 0; i < 5; i++) {
     const lane = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.075, 9.6),
       new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffd23f : 0xffffff }));
     lane.position.set(-6 + i * 3, 0.04, 54);
-    group.add(lane);
+    rangeGroup.add(lane);
   }
+  // Hunt start: the whole range (backstop, sign, side walls, floor mat,
+  // lane stripes) sinks into the ground and disappears. Seekers are
+  // released immediately (movement colliders ghost), while shots/LOS
+  // still respect the visible sinking wall until it is under.
+  world.setRangeDrop = (amountRaw: number) => {
+    const amount = Math.min(1, Math.max(0, amountRaw));
+    world.rangeDrop = amount;
+    const drop = 4.4 * amount;
+    rangeGroup.position.y = -drop;
+    rangeGroup.visible = amount < 1;
+    for (const { c, h } of rangeColliders) {
+      c.ghost = amount > 0;
+      c.h = Math.max(0, h - drop);
+    }
+  };
 
   // ---------- Map extras (snow / beach / moon character) ----------
   const highFx = new THREE.Group();   // hidden on Low graphics
@@ -423,7 +501,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     [[0, -18], [18, 0], [-18, 18]].forEach(([x, z]) => {
       const ice = new THREE.Mesh(new THREE.CircleGeometry(5.5, 22), iceMat);
       ice.rotation.x = -Math.PI / 2;
-      ice.position.set(x, 0.03, z);
+      ice.position.set(x, 0.16, z);
       ice.receiveShadow = true;
       group.add(ice);
     });
@@ -434,6 +512,10 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     sea.rotation.x = -Math.PI / 2;
     sea.position.set(0, 0.02, -74);
     group.add(sea);
+    const foam = new THREE.Mesh(new THREE.BoxGeometry(180, 0.07, 1.6),
+      new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    foam.position.set(0, 0.035, -61.2);
+    group.add(foam);
     const umbCols = [0xff5964, 0xffd23f, 0x22d3ee, 0xff8fd8];
     [[-24, -30], [24, 30], [-34, 20], [34, -20]].forEach(([x, z], i) => {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.6, 8),
@@ -473,7 +555,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     [[-16, -12], [16, 12], [-40, 24], [40, -24], [24, -40], [-24, 40]].forEach(([x, z]) => {
       for (let i = 0; i < 3; i++) {
         const c = new THREE.Mesh(new THREE.ConeGeometry(0.32 - i * 0.07, 1.5 - i * 0.32, 6), crystalMat);
-        c.position.set(x + (i - 1) * 0.5, (1.5 - i * 0.32) / 2, z + (i % 2) * 0.4);
+        c.position.set(x + (i - 1) * 0.5, (1.5 - i * 0.32) / 2 - 0.14, z + (i % 2) * 0.4);
         c.rotation.z = (i - 1) * 0.22;
         group.add(c);
         crystals.push(c);
@@ -545,20 +627,24 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     const spots: { x: number; y: number; z: number; ry: number }[] = [];
     let seed = 7;
     const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-    for (const [bx, bz, , bh, kind, hs] of blocks) {
-      const top = bh * hs * def.towerScale;
-      const rows = Math.max(2, Math.floor(top / 3.2));
+    for (const b of buildingInfo) {
+      const rows = Math.max(2, Math.floor(b.top / 3.1));
+      const cols = Math.max(2, Math.floor(b.w / 2.6));
       for (let r = 0; r < rows; r++) {
-        for (let col = -1; col <= 1; col++) {
+        for (let col = 0; col < cols; col++) {
           if (rnd() < 0.42) continue;
-          const y = 2.2 + r * 3.1;
-          if (y > top - 1) continue;
+          const y = 2.3 + r * 3.05;
+          if (y > b.top - 1.1) continue;
           const face = rnd() < 0.5 ? 1 : -1;
-          if (kind === 'house') {
-            spots.push({ x: bx + col * 2.4, y, z: bz + face * 4.15, ry: face > 0 ? 0 : Math.PI });
-          } else {
-            spots.push({ x: bx + col * 2.6, y, z: bz + face * 5.05, ry: face > 0 ? 0 : Math.PI });
-          }
+          const lx = cols === 1 ? 0 : -b.w / 2 + 1.3 + col * ((b.w - 2.6) / (cols - 1));
+          const lz = face * (b.d / 2 + 0.04);
+          const cos = Math.cos(b.rot), sin = Math.sin(b.rot);
+          spots.push({
+            x: b.x + lx * cos + lz * sin,
+            y,
+            z: b.z - lx * sin + lz * cos,
+            ry: b.rot + (face > 0 ? 0 : Math.PI),
+          });
         }
       }
     }
@@ -616,6 +702,10 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     new THREE.MeshStandardMaterial({ color: 0x555c6e, roughness: 0.6, metalness: 0.5 }));
   antenna.position.set(-50, 15 * 2.2 * def.towerScale + 3.2, -50);
   group.add(antenna);
+  const antennaBase = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.8, 1.5),
+    new THREE.MeshStandardMaterial({ color: 0x707d94, roughness: 0.7, metalness: 0.3 }));
+  antennaBase.position.set(-50, 15 * 2.2 * def.towerScale + 0.35, -50);
+  group.add(antennaBase);
   const antennaLight = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8),
     new THREE.MeshBasicMaterial({ color: 0xff3355, transparent: true, opacity: 0.9 }));
   antennaLight.position.set(-50, 15 * 2.2 * def.towerScale + 6.8, -50);
@@ -830,6 +920,7 @@ export function groundHeightAt(world: World, x: number, z: number): number {
  */
 export function collideCircle(world: World, pos: THREE.Vector3, radius: number, feetY = 0) {
   for (const c of world.colliders) {
+    if (c.ghost) continue; // sinking range walls release movement at once
     if (feetY >= c.h - 0.35) continue;
     const nx = Math.max(c.minX, Math.min(pos.x, c.maxX));
     const nz = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
