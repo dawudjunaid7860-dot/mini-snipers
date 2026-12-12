@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-12 — Big upgrade: guns, graphics, sounds, rooftops, maps, outfits
+- Guns rebuilt as procedural sniper rifles (src/guns.ts): long barrel,
+  muzzle brake/suppressor, handguard, bolt, magazine, stock, real scope
+  with glowing lens. All 6 shop guns look distinct. Characters now hold
+  the rifle in both hands at chest/shoulder height (was floating at face
+  height), aligned with aim; local gun hides while scoped.
+- Seeker target range: while hiders hide, seekers shoot moving targets
+  for bonus coins + streak bonuses instead of just waiting. Bots too.
+- Rooftops: 4 garages with ramps — hide and snipe from the roof; bots
+  navigate up and down.
+- Snow Village, Beach Town and Moon Base are real maps in the random
+  pool (6 total). Moon Base has low-gravity floaty jumps.
+- Customize Outfits and Gear tabs are real: buyable, equippable, visible
+  in-game and synced to friends.
+- Graphics: clouds, lamp glow, lit windows, car headlights, ground
+  detail, glowing tracers, muzzle flash, shell casings, elimination
+  shockwave, vignette + night tint (graphics tiers still respected).
+- Sounds: full generated sound design — sniper crack with echo, spatial
+  shots, bolt reload, footsteps, scope whoosh, UI/buy sounds, phase
+  stings, day birds / night crickets ambience, streetlight hum, menu
+  music + tense night-hunt loop. All under the MUSIC/SOUND sliders.
+
 ## 2026-12-12 — Snipers only + real scope
 - Gun Shop: PISTOLS and SHOTGUNS tabs removed entirely (Dawud: "the
   whole point is for just snipers"); the gun grid now fills the panel.

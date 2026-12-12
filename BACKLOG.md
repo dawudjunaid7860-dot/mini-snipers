@@ -16,15 +16,12 @@
   map is random every round now, host's roll syncs in the start message.
 - [x] Pistol + shotgun shop tabs REMOVED 2026-12-12 at Dawud's order:
   "the whole point is for just snipers". Do not re-add categories.
-- [ ] Outfits + gear tabs in Customize (honestly locked). Needs Kenney
-  accessory models that attach to the character rig.
-- [ ] Snow Village / Beach Town / Moon Base maps (defs locked in
-  src/maps.ts). Variants of the map palette system; each joins the random
-  map pool when built. Moon Base wants low-gravity jump as its twist.
-- [ ] Rooftop hiding spots with ramps/stairs on a couple of low buildings.
-  - Accept: player and bots can get up and down without getting stuck;
-    colliders/LOS still correct. (Skipped this pass: needs height-aware
-    movement + bot nav, too risky to bolt on untested.)
+- [x] Outfits + gear tabs in Customize (done 2026-12-12: procedural
+  src/gear.ts attached to rig bones, buyable/equippable, synced).
+- [x] Snow Village / Beach Town / Moon Base maps (done 2026-12-12: all
+  6 maps in the random pool; Moon Base low gravity 0.42).
+- [x] Rooftop hiding spots (done 2026-12-12: 4 ramp garages, height-
+  aware movement, bot ramp waypoints, rooftop hide spots).
 - [ ] Performance pass if phone FPS dips: shadow map 1024, merge road
   tiles, cap flashlight spotlights to nearest seekers.
   - Accept: steady 45fps+ on Dawud's phone at night in Infected.

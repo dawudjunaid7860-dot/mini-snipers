@@ -78,7 +78,11 @@ vertically (heightScale) to 15–33 units with a bright pastel tint palette,
 without widening footprints. 46 hide spots (alleys, behind towers, cars,
 crates, trees), road-grid patrol points, 12 streetlights. Colliders are
 2D AABBs with height, so shots over fences/crates work and towers block
-line of sight. No rooftop play (no climbing) — ground game only.
+line of sight. Rooftop garages (2026-12-12): four flat-roof garages with yellow-railed
+ramps, parapet cover and AC units — hide/snipe from the roof.
+Height-aware movement (`groundHeightAt`, platforms/ramps in world.ts,
+feet-Y-aware colliders); bots route via ramp waypoints (`botNavigate`)
+and rooftop hide spots are in the pool.
 
 ## Visuals
 - ACES filmic tone mapping, sRGB output, exposure 1.18, MSAA antialias,
@@ -144,9 +148,14 @@ gun/skin (rendered once, cached as data URLs) — no placeholder art.
   enlarge touch buttons. Live-apply, SAVE persists, RESET restores defaults.
 - **Customize** — SKINS: 8 variants (Kenney character models + tints, 2
   free, 250–1500 coins), equipped skin applies in-game, syncs to friends
-  (hello + roster), bots get random skins. EMOTES: 6 coin/free victory
-  animations played by winners at round end. Preview shows the character
-  holding the equipped gun; emote tab plays the selected animation.
+  (hello + roster), bots get random skins. OUTFITS (7: vest/jacket/camo/
+  ninja/hero cape/golden suit) and GEAR (7: cap/helmet/night goggles/
+  headset/supply pack/crown) are real since 2026-12-12 — procedural
+  geometry in src/gear.ts attached to torso/head rig bones, buyable,
+  visible in-game, synced to friends, bots wear random ones. EMOTES: 6
+  coin/free victory animations played by winners at round end. Preview
+  wears the selected tab item and holds the equipped gun in a two-hand
+  pose; emote tab plays the selected animation.
 - **Maps** (`src/maps.ts`) — Sunny City / Forest Town / Desert Town are
   palette + density variants of the same layout skeleton (building tints,
   ground/patch colors, tree scale/count, house ratio, tower scale, sky
@@ -158,7 +167,42 @@ gun/skin (rendered once, cached as data URLs) — no placeholder art.
   every guest loads the identical map, and the role spinner header shows
   mode + map name so players see what they got. World rebuilds when the
   roll differs from the current map (`rebuildWorld` + `World.dispose`).
-  Snow/Beach/Moon defs stay locked; they join the random pool when built.
+  Snow Village / Beach Town / Moon Base joined the pool 2026-12-12
+  (snow mounds + ice, sea strip + umbrellas, craters + glowing crystals
+  + Earth in the sky; Moon Base gravity 0.42 = floaty jumps). All 6
+  maps roll randomly.
 - **Spinner** — flips with quadratically growing intervals over 6s
   (27 flips, last ~5.2s), reveals at exactly 6s, 1s beat, round starts.
   No tap, no button. Simulation stays gated during the spin.
+
+## Big upgrade (2026-12-12, Dawud's order)
+- **Guns** — procedural sniper rifles in src/guns.ts replace the Kenney
+  blasters (which looked like toy ray guns): long barrel, muzzle brake
+  or suppressor, handguard, bolt handle, curved magazine, stock, proper
+  scope with glowing lens + turrets. Each of the 6 guns has its own
+  silhouette/colors (GunDef body/accent/barrel/scopeSize). Original
+  code-built geometry — no external models or licenses. Characters hold
+  the rifle in both hands at chest/shoulder height (`poseArms` direct
+  arm-bone pose + layered leg animation), aligned with aim pitch;
+  the local gun hides while scoped so the scope view is clean.
+- **Seeker target range** — while hiders hide, caged seekers shoot 5
+  moving targets on the range backstop for bonus coins (bullseye 8 /
+  inner 5 / outer 3, +5 every 3-hit streak; src/range.ts, unit-tested).
+  Host-authoritative, deterministic target motion syncs guests for free,
+  seeker bots practice too, range coins land on the results screen.
+  The solid backstop also blocks seekers seeing the city while waiting.
+- **Graphics** — ground speckle texture, drifting clouds, streetlight
+  glow sprites, lit windows at night (one InstancedMesh), car
+  headlights, blinking tower antenna, glowing tracer cylinders, muzzle
+  flash sprite, shell casings, elimination shockwave ring, CSS vignette
+  + night tint. Graphics tiers gate the dressing (Low hides it).
+- **Sound** — full generated Web Audio design, no audio files: sniper
+  crack + generated-impulse reverb echo (scoped vs unscoped), spatial
+  distance/pan for other players' shots, bolt-action reload, dry click,
+  hit/kill/hurt, scope whoosh, footsteps (local + nearby spatial),
+  jump/land, UI tap/buy cha-ching/equip/error, spinner ticks rising in
+  pitch + role reveal sting, hide/sunset/night stings, win/lose jingles,
+  coin payout counting, target-range dings + streak arpeggio, day birds
+  / night crickets + wind ambience, streetlight hum near lamps, menu
+  music loop (pad + bass + melody + hats) crossfading to a tense night
+  pulse during the hunt. MUSIC/SOUND sliders govern all of it.
