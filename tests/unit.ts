@@ -2,7 +2,7 @@ declare const process: any;
 import { MODES, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from '../src/modes';
 import { collideCircle, raycastWorld, hasLOS, litAmount } from '../src/world';
 import { parseSettings, DEFAULT_SETTINGS, graphicsPreset, cycleControls } from '../src/settings';
-import { MAPS, mapById, unlockedMaps } from '../src/maps';
+import { MAPS, mapById, unlockedMaps, randomMapId } from '../src/maps';
 import { GUNS, gunStats, gunRarity, SKINS, EMOTES, tryBuy } from '../src/data';
 import * as THREE from 'three';
 let pass=0, fail=0;
@@ -82,6 +82,15 @@ eq('locked map falls back to city', mapById('snow').id, 'city');
 eq('unknown map falls back', mapById('nope').id, 'city');
 eq('forest map', mapById('forest').id, 'forest');
 ok('playable maps have palettes', unlockedMaps().every(m => m.buildingTints.length >= 4 && m.patchCols.length === 4));
+// random map every round: only unlocked maps, roughly uniform
+eq('random map rng 0', randomMapId(() => 0), unlockedMaps()[0].id);
+eq('random map rng ~1', randomMapId(() => 0.999999), unlockedMaps()[unlockedMaps().length - 1].id);
+eq('random map rng 1 clamped', randomMapId(() => 1), unlockedMaps()[unlockedMaps().length - 1].id);
+const mapCounts: Record<string, number> = {};
+for (let i = 0; i < 30000; i++) { const id = randomMapId(rng); mapCounts[id] = (mapCounts[id] || 0) + 1; }
+ok('random map never locked', Object.keys(mapCounts).every(id => unlockedMaps().some(m => m.id === id)));
+ok('random map hits all 3', Object.keys(mapCounts).length === 3);
+ok('random map roughly uniform', Object.values(mapCounts).every(c => c / 30000 > 0.3 && c / 30000 < 0.37));
 // gun stats + rarity
 for (const g of GUNS) {
   const st = gunStats(g);
