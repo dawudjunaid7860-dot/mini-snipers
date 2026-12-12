@@ -1,9 +1,10 @@
 declare const process: any;
 import { MODES, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from '../src/modes';
-import { collideCircle, raycastWorld, hasLOS, litAmount } from '../src/world';
+import { collideCircle, raycastWorld, hasLOS, litAmount, groundHeightAt } from '../src/world';
+import { rangePoints, streakBonus, rangeTargetPose, RANGE_RADIUS } from '../src/range';
 import { parseSettings, DEFAULT_SETTINGS, graphicsPreset, cycleControls } from '../src/settings';
 import { MAPS, mapById, unlockedMaps, randomMapId } from '../src/maps';
-import { GUNS, gunStats, gunRarity, SKINS, EMOTES, tryBuy } from '../src/data';
+import { GUNS, gunStats, gunRarity, SKINS, EMOTES, OUTFITS, GEAR, outfitById, gearById, tryBuy } from '../src/data';
 import * as THREE from 'three';
 let pass=0, fail=0;
 const ok=(name:string,cond:boolean)=>{ if(cond){pass++;} else {fail++; console.log('FAIL',name);} };
@@ -77,8 +78,12 @@ eq('controls cycle wrap', cycleControls('big', 1), 'standard');
 eq('controls cycle back', cycleControls('standard', -1), 'big');
 // maps
 eq('6 map cards', MAPS.length, 6);
-eq('3 playable maps', unlockedMaps().length, 3);
-eq('locked map falls back to city', mapById('snow').id, 'city');
+eq('6 playable maps', unlockedMaps().length, 6);
+eq('snow map built', mapById('snow').id, 'snow');
+eq('beach map built', mapById('beach').id, 'beach');
+eq('moon map built', mapById('space').id, 'space');
+ok('moon low gravity', mapById('space').gravity < 0.6);
+ok('earth maps normal gravity', MAPS.filter(m => m.id !== 'space').every(m => m.gravity === 1));
 eq('unknown map falls back', mapById('nope').id, 'city');
 eq('forest map', mapById('forest').id, 'forest');
 ok('playable maps have palettes', unlockedMaps().every(m => m.buildingTints.length >= 4 && m.patchCols.length === 4));
@@ -89,8 +94,8 @@ eq('random map rng 1 clamped', randomMapId(() => 1), unlockedMaps()[unlockedMaps
 const mapCounts: Record<string, number> = {};
 for (let i = 0; i < 30000; i++) { const id = randomMapId(rng); mapCounts[id] = (mapCounts[id] || 0) + 1; }
 ok('random map never locked', Object.keys(mapCounts).every(id => unlockedMaps().some(m => m.id === id)));
-ok('random map hits all 3', Object.keys(mapCounts).length === 3);
-ok('random map roughly uniform', Object.values(mapCounts).every(c => c / 30000 > 0.3 && c / 30000 < 0.37));
+ok('random map hits all 6', Object.keys(mapCounts).length === 6);
+ok('random map roughly uniform', Object.values(mapCounts).every(c => c / 30000 > 0.13 && c / 30000 < 0.2));
 // gun stats + rarity
 for (const g of GUNS) {
   const st = gunStats(g);
@@ -109,5 +114,49 @@ eq('buy ok', tryBuy(500, 250, ['classic'], 'forest'), 250);
 eq('buy exact coins', tryBuy(250, 250, [], 'forest'), 0);
 eq('buy too poor', tryBuy(100, 250, [], 'forest'), null);
 eq('buy already owned', tryBuy(9999, 250, ['forest'], 'forest'), null);
+// target range scoring
+eq('bullseye points', rangePoints(0), 8);
+eq('inner ring points', rangePoints(RANGE_RADIUS * 0.5), 5);
+eq('outer ring points', rangePoints(RANGE_RADIUS * 0.9), 3);
+eq('miss points', rangePoints(RANGE_RADIUS + 0.01), 0);
+eq('streak bonus at 3', streakBonus(3), 5);
+eq('streak bonus at 6', streakBonus(6), 5);
+eq('no streak bonus at 2', streakBonus(2), 0);
+eq('no streak bonus at 0', streakBonus(0), 0);
+for (let i = 0; i < 5; i++) {
+  const pose = rangeTargetPose(i, 7.3);
+  ok('target pose in range ' + i, Math.abs(pose.x) <= 7.2 && pose.y > 0.8 && pose.y < 2.6 && pose.z === 49.35);
+  const again = rangeTargetPose(i, 7.3);
+  ok('target pose deterministic ' + i, pose.x === again.x && pose.y === again.y);
+}
+ok('targets move over time', rangeTargetPose(0, 1).x !== rangeTargetPose(0, 2.4).x);
+// outfits + gear
+ok('outfits catalog', OUTFITS.length >= 7 && OUTFITS[0].price === 0);
+ok('gear catalog', GEAR.length >= 7 && GEAR[0].price === 0);
+eq('outfit fallback', outfitById('nope').id, 'none');
+eq('gear fallback', gearById('nope').id, 'none');
+ok('outfit kinds unique', new Set(OUTFITS.map(o => o.kind)).size === OUTFITS.length);
+ok('gear kinds unique', new Set(GEAR.map(g => g.kind)).size === GEAR.length);
+eq('buy outfit', tryBuy(600, 500, ['none'], 'camo'), 100);
+eq('buy gear too poor', tryBuy(100, 1200, ['none'], 'crown'), null);
+// rooftops: ground height + height-aware collision
+const roofWorld: any = {
+  bounds: 60,
+  colliders: [{ minX: 6.5, maxX: 15.5, minZ: -31.5, maxZ: -24.5, h: 3.62 }],
+  platforms: [{ minX: 6.3, maxX: 15.7, minZ: -31.7, maxZ: -24.3, topY: 3.62 }],
+  ramps: [{ minX: 9.4, maxX: 12.6, minZ: -24.5, maxZ: -17, axis: 'z', y0: 3.62, y1: 0 }],
+  streetlights: [],
+};
+eq('roof height', groundHeightAt(roofWorld, 11, -28), 3.62);
+eq('ground height', groundHeightAt(roofWorld, 0, 0), 0);
+const rampMid = groundHeightAt(roofWorld, 11, -20.75);
+ok('ramp mid height ' + rampMid.toFixed(2), rampMid > 1.4 && rampMid < 2.2);
+ok('ramp top higher than base', groundHeightAt(roofWorld, 11, -24) > groundHeightAt(roofWorld, 11, -17.5));
+const onRoof = new THREE.Vector3(11, 3.62, -28);
+collideCircle(roofWorld, onRoof, 0.42, 3.62);
+ok('roof walker not pushed out', onRoof.x === 11 && onRoof.z === -28);
+const onGround = new THREE.Vector3(11, 0, -28);
+collideCircle(roofWorld, onGround, 0.42, 0);
+ok('ground walker pushed out of garage', onGround.x <= 6.5 || onGround.x >= 15.5 || onGround.z <= -31.5 || onGround.z >= -24.5);
 console.log(`\n${pass} passed, ${fail} failed`);
 if(fail) process.exit(1);
