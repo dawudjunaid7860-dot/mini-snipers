@@ -2,6 +2,7 @@
 // streetlights, and the day -> sunset -> night lighting rig.
 import * as THREE from 'three';
 import { placeModel } from './assets';
+import { mapById } from './maps';
 
 export interface Collider {
   minX: number; maxX: number; minZ: number; maxZ: number; h: number;
@@ -17,6 +18,8 @@ export interface World {
   streetlights: THREE.Vector3[]; // lamp positions (for "lit" checks)
   setNight: (t: number) => void; // 0 = day, 1 = night
   bounds: number;                // half-size of play area
+  sun: THREE.DirectionalLight;   // for graphics settings (shadow size)
+  dispose: () => void;           // remove everything from the scene
 }
 
 const BOUNDS = 60;
@@ -52,26 +55,29 @@ function addProp(
   return g;
 }
 
-export function buildWorld(scene: THREE.Scene): World {
+export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
+  const def = mapById(mapId);
   const group = new THREE.Group();
   scene.add(group);
   const world: World = {
     group, colliders: [], hideSpots: [], patrolPoints: [],
     seekerSpawn: new THREE.Vector3(0, 0, 54),
     hiderSpawns: [], streetlights: [], setNight: () => {}, bounds: BOUNDS,
+    sun: undefined as unknown as THREE.DirectionalLight,
+    dispose: () => { scene.remove(group); },
   };
 
   // ---------- Ground ----------
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(BOUNDS * 2 + 60, BOUNDS * 2 + 60),
-    new THREE.MeshLambertMaterial({ color: 0x35b84a }),
+    new THREE.MeshLambertMaterial({ color: def.ground }),
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   group.add(ground);
 
   // Park patches (bright color pops)
-  const patchCols = [0x63e06e, 0xffcf3d, 0xff8fd0, 0x4fc3ff];
+  const patchCols = def.patchCols;
   [[-44, -44], [44, -44], [-44, 44], [44, 44]].forEach(([x, z], i) => {
     const p = new THREE.Mesh(
       new THREE.CircleGeometry(15, 24),
@@ -85,7 +91,7 @@ export function buildWorld(scene: THREE.Scene): World {
 
   // Sidewalk slabs under every city block: pale concrete against the
   // saturated grass and darker roads, so streets/blocks read clearly.
-  const walkCols = [0xd8e2f0, 0xf2e3c9, 0xdcefe2, 0xf6dbe8];
+  const walkCols = def.walkCols;
   let walkIdx = 0;
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     for (const [cx, cz, w, d] of [[18, 18, 24, 24], [51, 18, 18, 24], [18, 51, 24, 18], [51, 51, 18, 18]] as const) {
@@ -151,10 +157,15 @@ export function buildWorld(scene: THREE.Scene): World {
   ];
   let si = 0, hi = 0;
   // Deliberate bright pastel palette so the city reads cheerful and cohesive.
-  const buildingTints = [0xffffff, 0xffe3c2, 0xd6ecff, 0xffd9e8, 0xd9ffd9, 0xfff3b0, 0xe4dcff];
+  const buildingTints = def.buildingTints;
   blocks.forEach(([x, z, rot, h, kind, hs], bi) => {
-    const name = kind === 'sky' ? 'building-skyscraper-a' : kind === 'shop' ? shops[si++ % shops.length] : houses[hi++ % houses.length];
-    addProp(world, name, x, z, rot, h, { shrink: 0.95, heightScale: hs, tint: buildingTints[bi % buildingTints.length] });
+    // Map variants: some shop slots become houses (forest/desert towns),
+    // and tower height scales per map. Deterministic per block index.
+    let k = kind;
+    if (k === 'shop' && def.houseRatio > 0 && ((bi * 37) % 10) / 10 < def.houseRatio) k = 'house';
+    const name = k === 'sky' ? 'building-skyscraper-a' : k === 'shop' ? shops[si++ % shops.length] : houses[hi++ % houses.length];
+    const hh = k === 'house' && kind !== 'house' ? Math.min(h, 7.5) : h;
+    addProp(world, name, x, z, rot, hh, { shrink: 0.95, heightScale: hs * def.towerScale, tint: buildingTints[bi % buildingTints.length] });
   });
 
   // ---------- Cover props ----------
@@ -182,8 +193,19 @@ export function buildWorld(scene: THREE.Scene): World {
     [-36, -56], [36, -56], [-36, 56], [36, 56], [-57, -57], [57, -57], [-57, 57], [57, 57],
     [-13, -27], [13, 27], [-27, 13], [27, -13], [44, -28], [-44, 28],
   ];
+  // Extra trees for forest-style maps, on block interiors (off the roads).
+  if (def.extraTrees > 0) {
+    const extra: [number, number][] = [];
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      extra.push(
+        [sx * 10, sz * 28], [sx * 28, sz * 10], [sx * 44, sz * 28], [sx * 28, sz * 44],
+        [sx * 52, sz * 52], [sx * 10, sz * 44], [sx * 44, sz * 10],
+      );
+    }
+    treeSpots.push(...extra.slice(0, def.extraTrees));
+  }
   treeSpots.forEach(([x, z], i) => {
-    addProp(world, i % 2 ? 'tree-large' : 'tree-small', x, z, i * 1.3, i % 2 ? 4.6 : 3.4, { collide: false });
+    addProp(world, i % 2 ? 'tree-large' : 'tree-small', x, z, i * 1.3, (i % 2 ? 4.6 : 3.4) * def.treeScale, { collide: false });
     world.colliders.push({ minX: x - 0.35, maxX: x + 0.35, minZ: z - 0.35, maxZ: z + 0.35, h: 3 });
   });
 
@@ -200,7 +222,7 @@ export function buildWorld(scene: THREE.Scene): World {
     addProp(world, 'traffic-light', x, z, i * Math.PI / 2, 3.4, { collide: false, castShadow: false }));
 
   // Boundary hedge (visual) + invisible walls via bounds clamp
-  const hedgeMat = new THREE.MeshLambertMaterial({ color: 0x1da653 });
+  const hedgeMat = new THREE.MeshLambertMaterial({ color: def.hedge });
   const mkHedge = (x: number, z: number, w: number, d: number) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, 2.2, d), hedgeMat);
     m.position.set(x, 1.1, z);
@@ -255,8 +277,8 @@ export function buildWorld(scene: THREE.Scene): World {
   // Gradient sky dome: vivid blue day -> orange/purple sunset -> deep
   // blue-purple night, with a warm sun glow that tracks the sun light.
   const skyUniforms = {
-    topColor: { value: new THREE.Color(0x1f8fff) },
-    horizonColor: { value: new THREE.Color(0xbfe9ff) },
+    topColor: { value: new THREE.Color(def.skyTop) },
+    horizonColor: { value: new THREE.Color(def.skyDay) },
     sunDir: { value: new THREE.Vector3(0.45, 0.72, 0.3).normalize() },
     sunColor: { value: new THREE.Color(0xffe9b0) },
     sunAmt: { value: 1 },
@@ -282,18 +304,18 @@ export function buildWorld(scene: THREE.Scene): World {
         }`,
     }),
   );
-  scene.add(skyDome);
-  const skyDay = new THREE.Color(0xbfe9ff);
+  group.add(skyDome);
+  const skyDay = new THREE.Color(def.skyDay);
   const skySunset = new THREE.Color(0xff9a5c);
   const skyNight = new THREE.Color(0x3a3f8f);
-  const topDay = new THREE.Color(0x1f8fff);
+  const topDay = new THREE.Color(def.skyTop);
   const topSunset = new THREE.Color(0x5a4fcf);
   const topNight = new THREE.Color(0x0d1445);
   scene.background = skyDay.clone();
   scene.fog = new THREE.Fog(skyDay.clone(), 78, 215);
 
   const hemi = new THREE.HemisphereLight(0xcfeaff, 0x3fae4e, 1.05);
-  scene.add(hemi);
+  group.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff0d0, 2.7);
   sun.position.set(46, 68, 28);
   sun.castShadow = true;
@@ -303,17 +325,18 @@ export function buildWorld(scene: THREE.Scene): World {
   sun.shadow.camera.far = 190;
   sun.shadow.bias = -0.0003;
   sun.shadow.normalBias = 0.035;
-  scene.add(sun);
-  scene.add(sun.target);
+  group.add(sun);
+  group.add(sun.target);
+  world.sun = sun;
   const amb = new THREE.AmbientLight(0xffffff, 0.28);
-  scene.add(amb);
+  group.add(amb);
 
   const moon = new THREE.Mesh(
     new THREE.SphereGeometry(4, 20, 16),
     new THREE.MeshBasicMaterial({ color: 0xf5f0d0, transparent: true, opacity: 0 }),
   );
   moon.position.set(-70, 62, -110);
-  scene.add(moon);
+  group.add(moon);
 
   const starGeo = new THREE.BufferGeometry();
   const starPos: number[] = [];
@@ -323,7 +346,7 @@ export function buildWorld(scene: THREE.Scene): World {
   }
   starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
   const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0 });
-  scene.add(new THREE.Points(starGeo, starMat));
+  group.add(new THREE.Points(starGeo, starMat));
 
   const tmpColor = new THREE.Color();
   world.setNight = (t: number) => {

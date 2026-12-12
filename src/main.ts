@@ -1,10 +1,23 @@
 import './style.css';
 import artCoins from './art-coins.png';
 import homeBanner from './home-banner.jpg';
+import shopBanner from './art-shop-banner.jpg';
+import lobbyBanner from './art-lobby-banner.jpg';
+import settingsBanner from './art-settings-banner.jpg';
+import customBanner from './art-custom-banner.jpg';
+import mapBanner from './art-map-banner.jpg';
 import * as THREE from 'three';
 import { loadAllModels, cloneModel, modelBBox } from './assets';
 import { buildWorld, collideCircle, raycastWorld, hasLOS, litAmount, World } from './world';
-import { GUNS, GunDef, loadSave, storeSave, gunById, SaveData } from './data';
+import {
+  GUNS, GunDef, loadSave, storeSave, gunById, SaveData,
+  gunStats, gunRarity, SKINS, EMOTES, SkinDef, skinById, emoteById, tryBuy,
+} from './data';
+import {
+  Settings, DEFAULT_SETTINGS, loadSettings, storeSettings,
+  graphicsPreset, CONTROLS_LAYOUTS, cycleControls,
+} from './settings';
+import { MAPS, MapDef, mapById } from './maps';
 import { Net, NetMsg } from './net';
 import { MODES, GameMode, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from './modes';
 
@@ -14,26 +27,43 @@ const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in win
 
 // ============================== Save / audio ==============================
 const save: SaveData = loadSave();
+const settings: Settings = loadSettings();
 let audioCtx: AudioContext | null = null;
-let muted = false;
-function beep(freq: number, dur: number, type: OscillatorType, vol: number, slide = 0) {
-  if (muted) return;
+let sfxGain: GainNode | null = null;
+let musicGain: GainNode | null = null;
+function ensureAudio(): AudioContext | null {
   try {
-    audioCtx = audioCtx || new (window.AudioContext || (window as any).webkitAudioContext)();
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      sfxGain = audioCtx.createGain();
+      sfxGain.gain.value = settings.sound;
+      sfxGain.connect(audioCtx.destination);
+      musicGain = audioCtx.createGain();
+      musicGain.gain.value = settings.music * 0.5;
+      musicGain.connect(audioCtx.destination);
+    }
+    if (audioCtx.state === 'suspended') void audioCtx.resume();
+    return audioCtx;
+  } catch { return null; }
+}
+function beep(freq: number, dur: number, type: OscillatorType, vol: number, slide = 0) {
+  if (settings.sound <= 0) return;
+  try {
+    if (!ensureAudio() || !audioCtx || !sfxGain) return;
     const t = audioCtx.currentTime;
     const o = audioCtx.createOscillator(), g = audioCtx.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t);
     if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g).connect(audioCtx.destination);
+    o.connect(g).connect(sfxGain);
     o.start(t); o.stop(t + dur);
   } catch { /* no audio */ }
 }
 function noiseBurst(dur: number, vol: number, freq: number) {
-  if (muted) return;
+  if (settings.sound <= 0) return;
   try {
-    audioCtx = audioCtx || new (window.AudioContext || (window as any).webkitAudioContext)();
+    if (!ensureAudio() || !audioCtx || !sfxGain) return;
     const n = Math.floor(audioCtx.sampleRate * dur);
     const buf = audioCtx.createBuffer(1, n, audioCtx.sampleRate);
     const d = buf.getChannelData(0);
@@ -41,7 +71,7 @@ function noiseBurst(dur: number, vol: number, freq: number) {
     const src = audioCtx.createBufferSource(); src.buffer = buf;
     const f = audioCtx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
     const g = audioCtx.createGain(); g.gain.value = vol;
-    src.connect(f).connect(g).connect(audioCtx.destination);
+    src.connect(f).connect(g).connect(sfxGain);
     src.start();
   } catch { /* no audio */ }
 }
@@ -61,6 +91,44 @@ const sfx = {
   lock: () => { beep(660, 0.1, 'square', 0.16); setTimeout(() => beep(990, 0.16, 'square', 0.16), 90); },
   infect: () => { beep(300, 0.35, 'sawtooth', 0.2, 500); setTimeout(() => beep(150, 0.3, 'sawtooth', 0.16, -60), 160); },
 };
+
+
+// Generated menu music: soft chord pad + pentatonic plucks, looped with
+// Web Audio (no audio files). Starts on the first user tap (autoplay rules).
+let musicTimer: any = null;
+let musicStep = 0;
+const CHORDS = [[262, 330, 392], [220, 262, 330], [175, 220, 262], [196, 247, 294]]; // C Am F G
+const MELODY = [523, 587, 659, 784, 659, 587, 523, 440, 523, 659, 587, 523, 440, 392, 440, 523];
+function musicNote(freq: number, dur: number, vol: number, type: OscillatorType) {
+  if (!audioCtx || !musicGain) return;
+  const t = audioCtx.currentTime;
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.04);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(musicGain);
+  o.start(t); o.stop(t + dur);
+}
+function startMusic() {
+  if (musicTimer || !ensureAudio()) return;
+  const tick = () => {
+    if (settings.music > 0) {
+      const bar = Math.floor(musicStep / 4) % CHORDS.length;
+      if (musicStep % 4 === 0) for (const f of CHORDS[bar]) musicNote(f, 2.6, 0.05, 'triangle');
+      musicNote(MELODY[musicStep % MELODY.length], 0.55, 0.07, 'sine');
+    }
+    musicStep++;
+    musicTimer = setTimeout(tick, 460);
+  };
+  tick();
+}
+addEventListener('pointerdown', () => { ensureAudio(); startMusic(); }, { passive: true });
+
+function vibrate(pattern: number | number[]) {
+  if (!settings.vibration) return;
+  try { navigator.vibrate?.(pattern); } catch { /* unsupported */ }
+}
 
 // ============================== Renderer / scene ==============================
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -85,6 +153,38 @@ addEventListener('resize', () => {
 });
 
 let world: World;
+let currentMap = mapById(save.map).id;
+function rebuildWorld(mapId: string) {
+  const def = mapById(mapId);
+  if (world && def.id === currentMap) return;
+  if (world) world.dispose();
+  currentMap = def.id;
+  world = buildWorld(scene, def.id);
+  applyGraphics();
+  world.setNight(game.nightT);
+}
+function applyGraphics() {
+  const p = graphicsPreset(settings.graphics);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, p.pixelRatioCap));
+  renderer.shadowMap.enabled = p.shadows;
+  if (world?.sun) {
+    const sz = p.shadowMapSize;
+    if (world.sun.shadow.mapSize.x !== sz) {
+      world.sun.shadow.mapSize.set(sz, sz);
+      if (world.sun.shadow.map) { world.sun.shadow.map.dispose(); world.sun.shadow.map = null; }
+    }
+    world.sun.castShadow = p.shadows;
+  }
+  scene.traverse((o: any) => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
+}
+function applySettings() {
+  if (sfxGain) sfxGain.gain.value = settings.sound;
+  if (musicGain) musicGain.gain.value = settings.music * 0.5;
+  applyGraphics();
+  const ui = $('touchUI');
+  ui.classList.toggle('lefthand', settings.controls === 'lefthand');
+  ui.classList.toggle('big', settings.controls === 'big');
+}
 
 // ============================== Actors ==============================
 type Role = 'hider' | 'seeker';
@@ -195,15 +295,24 @@ class Actor {
     skill: 0.75 + Math.random() * 0.45,
   };
 
-  constructor(id: string, name: string, isBot: boolean, charIdx: number) {
+  skin: SkinDef = SKINS[0];
+  emoteClip = '';
+  constructor(id: string, name: string, isBot: boolean, charIdx: number, skin?: SkinDef) {
     this.id = id; this.name = name; this.isBot = isBot;
-    const { group, animations } = cloneModel(CHARACTERS[charIdx % CHARACTERS.length]);
-    const bb = modelBBox(CHARACTERS[charIdx % CHARACTERS.length]);
+    this.skin = skin || SKINS[charIdx % SKINS.length];
+    const { group, animations } = cloneModel(this.skin.model);
+    const bb = modelBBox(this.skin.model);
     const h = bb.max.y - bb.min.y;
     const s = 1.72 / h;
     group.scale.setScalar(s);
     group.position.y = -bb.min.y * s;
     brightenMaterials(group);
+    if (this.skin.tint !== null) {
+      const tintCol = new THREE.Color(this.skin.tint);
+      group.traverse((o: any) => {
+        if (o.isMesh && o.material?.color) o.material.color.multiply(tintCol);
+      });
+    }
     this.body = group;
     this.group.add(group);
     this.mixer = new THREE.AnimationMixer(group);
@@ -278,7 +387,8 @@ class Actor {
     this.ring.visible = this.alive;
     this.nameSprite.visible = this.alive && !this.isLocal;
     // animation state
-    if (!this.alive) this.playAnim('die', 0.1);
+    if (this.emoteClip && this.alive) this.playAnim(this.emoteClip, 0.15);
+    else if (!this.alive) this.playAnim('die', 0.1);
     else if (this.crouching) this.playAnim(this.aiming ? 'crouch' : 'crouch');
     else if (this.moving) this.playAnim(this.sprinting ? 'sprint' : 'walk');
     else if (this.aiming) this.playAnim('holding-both');
@@ -415,7 +525,9 @@ const game = {
 };
 const net = new Net();
 let mode: 'solo' | 'host' | 'guest' = 'solo';
-const lobbyHumans = new Map<string, { name: string; pref: string; gun: string }>();
+const lobbyHumans = new Map<string, { name: string; pref: string; gun: string; skin: string; ready: boolean }>();
+let myReady = false;
+let guestLobbyPlayers: { id: string; name: string; ready: boolean }[] = [];
 
 function localActor(): Actor | null {
   return game.actors.find(a => a.id === game.localId) || null;
@@ -426,28 +538,28 @@ function nowS() { return performance.now() / 1000; }
 function buildRoster() {
   for (const a of game.actors) a.dispose();
   game.actors = [];
-  const humans: { id: string; name: string; pref: string; gun: string }[] = [
-    { id: game.localId, name: 'You', pref: mode === 'solo' ? spinRole() : '', gun: save.equipped },
+  const humans: { id: string; name: string; pref: string; gun: string; skin: string }[] = [
+    { id: game.localId, name: 'You', pref: mode === 'solo' ? spinRole() : '', gun: save.equipped, skin: save.equippedSkin },
   ];
   if (mode === 'host') {
     let i = 1;
-    for (const [id, h] of lobbyHumans) humans.push({ id, name: h.name || `Friend ${i++}`, pref: '', gun: h.gun });
+    for (const [id, h] of lobbyHumans) humans.push({ id, name: h.name || `Friend ${i++}`, pref: '', gun: h.gun, skin: h.skin });
   }
   // decide seeker slots: honor prefs first, then fill
-  const slots: { id: string; name: string; isBot: boolean; gun: string }[] = humans.map(h => ({ id: h.id, name: h.name, isBot: false, gun: h.gun }));
+  const slots: { id: string; name: string; isBot: boolean; gun: string; skin: string }[] = humans.map(h => ({ id: h.id, name: h.name, isBot: false, gun: h.gun, skin: h.skin }));
   const usedNames = new Set<string>();
   while (slots.length < TOTAL_ACTORS) {
     let name = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
     while (usedNames.has(name)) name = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
     usedNames.add(name);
-    slots.push({ id: 'bot-' + slots.length, name, isBot: true, gun: GUNS[Math.floor(Math.random() * 3)].id });
+    slots.push({ id: 'bot-' + slots.length, name, isBot: true, gun: GUNS[Math.floor(Math.random() * 3)].id, skin: SKINS[Math.floor(Math.random() * SKINS.length)].id });
   }
   const seekerIds = assignSeekers(
     slots.map(s => ({ id: s.id, isBot: s.isBot, pref: humans.find(h => h.id === s.id)?.pref || '' })),
     SEEKERS,
   );
   slots.forEach((s, i) => {
-    const a = new Actor(s.id, s.name, s.isBot, i);
+    const a = new Actor(s.id, s.name, s.isBot, i, skinById(s.skin));
     a.isLocal = s.id === game.localId;
     a.setRole(seekerIds.has(s.id) ? 'seeker' : 'hider');
     a.setGun(gunById(s.gun));
@@ -456,6 +568,7 @@ function buildRoster() {
 }
 
 function startRound() {
+  rebuildWorld(save.map);
   buildRoster();
   const hiders = game.actors.filter(a => a.role === 'hider');
   const seekers = game.actors.filter(a => a.role === 'seeker');
@@ -482,12 +595,10 @@ function startRound() {
   game.winner = '';
   game.startedAt = nowS();
   if (mode === 'host') {
-    net.broadcast({ t: 'start', roster: rosterMsg(), phaseEndsIn: SPIN_SECS + HIDE_TIME, gameMode: game.mode });
+    net.broadcast({ t: 'start', roster: rosterMsg(), phaseEndsIn: SPIN_SECS + HIDE_TIME, gameMode: game.mode, map: currentMap });
   }
   const me = localActor();
-  $('menu').classList.add('hidden');
-  $('lobby').classList.add('hidden');
-  $('results').classList.add('hidden');
+  hideAllScreens();
   showRoleSpinner(me?.role ?? 'hider', () => {
     showGameUI();
     centerMsg(me?.role === 'seeker' ? 'Wait for night, then hunt.' : 'RUN AND HIDE. 30 seconds.', 3600);
@@ -495,7 +606,7 @@ function startRound() {
 }
 
 function rosterMsg() {
-  return game.actors.map(a => ({ id: a.id, name: a.name, role: a.role, gun: a.gun.id, isBot: a.isBot, x: a.pos.x, z: a.pos.z, yaw: a.yaw }));
+  return game.actors.map(a => ({ id: a.id, name: a.name, role: a.role, gun: a.gun.id, skin: a.skin.id, isBot: a.isBot, x: a.pos.x, z: a.pos.z, yaw: a.yaw }));
 }
 
 // ============================== Shooting (host authoritative) ==============================
@@ -559,9 +670,9 @@ function fireShot(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3) {
       if (victim.isLocal) {
         banner('YOU GOT INFECTED');
         centerMsg('You are a seeker now. Hunt the hiders.', 3600);
-        sfx.infect(); damageFlash();
+        sfx.infect(); damageFlash(); vibrate([70, 60, 140]);
       }
-      if (shooter.isLocal) { showHitmarker(true); sfx.kill(); }
+      if (shooter.isLocal) { showHitmarker(true); sfx.kill(); vibrate(45); }
     } else {
       victim.hp -= damageForMode(game.mode, shooter.gun.damage);
       const killed = victim.hp <= 0;
@@ -571,8 +682,8 @@ function fireShot(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3) {
         killFeed(`${shooter.name} eliminated ${victim.name}`);
         spawnBurst(victim.eyePos(new THREE.Vector3()), 0xffd23f, 26, 4.2);
       }
-      if (shooter.isLocal) { showHitmarker(killed); killed ? sfx.kill() : sfx.hit(); }
-      if (victim.isLocal) { sfx.hurt(); damageFlash(); }
+      if (shooter.isLocal) { showHitmarker(killed); killed ? sfx.kill() : sfx.hit(); if (killed) vibrate(45); }
+      if (victim.isLocal) { sfx.hurt(); damageFlash(); vibrate(90); }
     }
     if (mode === 'host') {
       net.send(shooter.id, { t: 'hitconfirm', killed: infected || !victim.alive });
@@ -631,6 +742,12 @@ function endRound(winner: Role) {
   }
   const mine = awards.get(game.localId);
   if (mine) applyCoins(mine.lines, mine.total, winner);
+  // winners celebrate with their equipped emote
+  for (const a of game.actors) {
+    if (a.alive && a.role === winner && !a.isBot) a.emoteClip = emoteById(save.equippedEmote).clip;
+  }
+  const meNow = localActor();
+  if (meNow && meNow.role === winner) vibrate([60, 50, 60, 50, 140]);
   if (mode === 'host') {
     for (const [id, aw] of awards) {
       if (id !== game.localId) net.send(id, { t: 'end', winner, lines: aw.lines, total: aw.total });
@@ -956,7 +1073,7 @@ canvas.addEventListener('click', () => {
 });
 document.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== canvas) return;
-  const sens = aiming ? 0.0011 : 0.0023;
+  const sens = (aiming ? 0.0011 : 0.0023) * settings.sensitivity;
   look.yaw -= e.movementX * sens;
   look.pitch = THREE.MathUtils.clamp(look.pitch - e.movementY * sens, -1.25, 1.25);
 });
@@ -990,7 +1107,7 @@ function setupTouch() {
         joy.x = dx; joy.y = dy; joy.active = m > 0.12;
         knob.style.transform = `translate(calc(-50% + ${dx * 38}px), calc(-50% + ${dy * 38}px))`;
       } else if (t.identifier === lookId) {
-        const sens = aiming ? 0.0028 : 0.005;
+        const sens = (aiming ? 0.0028 : 0.005) * settings.sensitivity;
         look.yaw -= (t.clientX - lastLX) * sens;
         look.pitch = THREE.MathUtils.clamp(look.pitch - (t.clientY - lastLY) * sens, -1.25, 1.25);
         lastLX = t.clientX; lastLY = t.clientY;
@@ -1157,11 +1274,29 @@ const GUN_SVG = `<svg viewBox="0 0 48 24" aria-hidden="true"><path d="M3 13h25l3
 const COIN_SVG = `<img class="coinIcon coinArt" src="${artCoins}" alt="" aria-hidden="true" draggable="false" />`;
 // Home screen hero art: cropped from Dawud's ChatGPT design image.
 ($('heroArt') as HTMLImageElement).src = homeBanner;
+($('shopBanner') as HTMLImageElement).src = shopBanner;
+($('lobbyBanner') as HTMLImageElement).src = lobbyBanner;
+($('settingsBanner') as HTMLImageElement).src = settingsBanner;
+($('customBanner') as HTMLImageElement).src = customBanner;
+($('mapBanner') as HTMLImageElement).src = mapBanner;
 function updateCoinLabels() {
-  $('menuCoins').innerHTML = `${COIN_SVG}<span>${save.coins}</span>`;
-  $('shopCoins').innerHTML = `${COIN_SVG}<span>${save.coins}</span>`;
-  $('coinHud').innerHTML = `${COIN_SVG}<span>${save.coins}</span>`;
+  const html = `${COIN_SVG}<span>${save.coins}</span>`;
+  for (const id of ['menuCoins', 'shopCoins', 'settingsCoins', 'customCoins', 'mapCoins', 'coinHud']) {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = html;
+  }
   $('menuRecord').textContent = `${save.wins} wins / ${save.games} games`;
+  $('menuMapLabel').textContent = 'MAP: ' + mapById(save.map).name.toUpperCase();
+}
+const SCREEN_IDS = ['menu', 'shop', 'lobby', 'settings', 'customize', 'mapSelect', 'how', 'results'];
+function hideAllScreens() {
+  for (const id of SCREEN_IDS) $(id).classList.add('hidden');
+  stopPreviews();
+}
+function openScreen(id: string) {
+  hideAllScreens();
+  $(id).classList.remove('hidden');
+  updateCoinLabels();
 }
 function updateHUD() {
   const me = localActor();
@@ -1199,10 +1334,7 @@ function updateHUD() {
 
 // ============================== UI flow ==============================
 function showGameUI() {
-  $('menu').classList.add('hidden');
-  $('lobby').classList.add('hidden');
-  $('shop').classList.add('hidden');
-  $('results').classList.add('hidden');
+  hideAllScreens();
   $('hud').classList.remove('hidden');
   if (isTouch) $('touchUI').classList.remove('hidden');
   aiming = false;
@@ -1217,14 +1349,9 @@ function showMenu() {
   game.actors = [];
   $('hud').classList.add('hidden');
   $('touchUI').classList.add('hidden');
-  $('results').classList.add('hidden');
-  $('lobby').classList.add('hidden');
-  $('shop').classList.add('hidden');
-  $('how').classList.add('hidden');
-  $('settings').classList.add('hidden');
   $('roleSpin').classList.add('hidden');
   spinnerActive = false;
-  $('menu').classList.remove('hidden');
+  openScreen('menu');
   $('scope').classList.add('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
   updateCoinLabels();
@@ -1249,38 +1376,320 @@ function showResults(winner: Role) {
   }, 1400);
 }
 
+// ============================== 3D previews (shop / customize) ==============================
+// Small dedicated renderer per preview panel: spotlight pedestal, slowly
+// rotating Kenney gun or character. Runs only while its screen is open.
+class Preview {
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  camera: THREE.PerspectiveCamera;
+  holder = new THREE.Group();
+  mixer: THREE.AnimationMixer | null = null;
+  raf = 0;
+  running = false;
+  spin = true;
+  constructor(container: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    container.appendChild(this.renderer.domElement);
+    this.camera = new THREE.PerspectiveCamera(38, 1.6, 0.1, 60);
+    this.camera.position.set(0, 1.55, 4.6);
+    this.camera.lookAt(0, 0.95, 0);
+    const hemi = new THREE.HemisphereLight(0xcfeaff, 0x27356e, 1.15);
+    this.scene.add(hemi);
+    const spot = new THREE.SpotLight(0xffffff, 90, 30, 0.6, 0.55, 1.4);
+    spot.position.set(0, 6.5, 2.5);
+    this.scene.add(spot);
+    this.scene.add(spot.target);
+    const rim = new THREE.PointLight(0x4fc3ff, 14, 14, 1.6);
+    rim.position.set(-3, 1.6, -2);
+    this.scene.add(rim);
+    // pedestal with glowing ring (like the design)
+    const ped = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15, 1.35, 0.34, 36),
+      new THREE.MeshStandardMaterial({ color: 0x8fa5bd, roughness: 0.45, metalness: 0.15 }),
+    );
+    ped.position.y = -0.17;
+    this.scene.add(ped);
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.28, 0.045, 10, 48),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee }),
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = -0.3;
+    this.scene.add(ring);
+    this.scene.add(this.holder);
+    const resize = () => {
+      const w = container.clientWidth || 320, h = container.clientHeight || 250;
+      this.renderer.setSize(w, h);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+    };
+    resize();
+    addEventListener('resize', resize);
+  }
+  setObject(obj: THREE.Object3D, mixer: THREE.AnimationMixer | null = null) {
+    this.holder.clear();
+    this.holder.add(obj);
+    this.holder.rotation.y = -0.5;
+    this.mixer = mixer;
+  }
+  start() {
+    if (this.running) return;
+    this.running = true;
+    let last = performance.now() / 1000;
+    const frame = () => {
+      if (!this.running) return;
+      this.raf = requestAnimationFrame(frame);
+      const now = performance.now() / 1000;
+      const dt = Math.min(0.05, now - last);
+      last = now;
+      if (this.spin) this.holder.rotation.y += dt * 0.9;
+      if (this.mixer) this.mixer.update(dt);
+      this.renderer.render(this.scene, this.camera);
+    };
+    frame();
+  }
+  stop() {
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+  }
+}
+let shopPreview: Preview | null = null;
+let customPreview: Preview | null = null;
+function stopPreviews() {
+  shopPreview?.stop();
+  customPreview?.stop();
+}
+
+const LOCK_SVG = `<svg viewBox="0 0 24 24" class="cellLock" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="12" cy="15" r="2" fill="rgba(20,30,60,.7)"/></svg>`;
+
+// ============================== Gun Shop screen ==============================
+let shopIdx = Math.max(0, GUNS.findIndex(g => g.id === save.equipped));
+function shopToast(msg: string) {
+  $('shopToast').textContent = msg;
+}
 function renderShop() {
   updateCoinLabels();
-  const list = $('gunList');
-  list.innerHTML = '';
-  for (const g of GUNS) {
-    const owned = save.owned.includes(g.id);
-    const equipped = save.equipped === g.id;
-    const row = document.createElement('div');
-    row.className = 'gunRow' + (equipped ? ' equipped' : '');
-    const swatch = g.tint !== null ? '#' + g.tint.toString(16).padStart(6, '0') : '#dfe9f5';
-    row.innerHTML = `
-      <div class="gunSwatch" style="background:${swatch}">${GUN_SVG}</div>
-      <div class="gunInfo"><b>${g.name}</b>
-      <small>${g.damage} damage • ${g.reload}s reload • ${g.zoom}x zoom${g.laser ? ' • laser sight' : ''}<br/>${g.desc}</small></div>`;
-    const btn = document.createElement('button');
-    btn.className = 'gunBtn' + (equipped ? ' on' : owned ? ' equip' : '');
-    btn.innerHTML = equipped ? 'EQUIPPED' : owned ? 'EQUIP' : `${COIN_SVG}<span>${g.price}</span>`;
-    btn.disabled = equipped || (!owned && save.coins < g.price);
-    btn.onclick = () => {
-      if (!owned) {
-        if (save.coins < g.price) return;
-        save.coins -= g.price;
-        save.owned.push(g.id);
-        sfx.coin();
-      } else sfx.click();
-      save.equipped = g.id;
-      storeSave(save);
-      renderShop();
-    };
-    row.appendChild(btn);
-    list.appendChild(row);
+  const gun = GUNS[shopIdx];
+  const owned = save.owned.includes(gun.id);
+  const equipped = save.equipped === gun.id;
+  $('shopGunName').textContent = gun.name;
+  $('shopGunDesc').textContent = gun.desc + (gun.laser ? ' Laser sight included.' : '');
+  const rar = gunRarity(gun);
+  const pill = $('shopRarity');
+  pill.style.borderColor = rar.color;
+  pill.style.color = rar.color;
+  pill.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z" fill="#ffd23f"/></svg>${rar.name}`;
+  const st = gunStats(gun);
+  $('statDamage').style.width = `${Math.round(st.damage * 100)}%`;
+  $('statRange').style.width = `${Math.round(st.range * 100)}%`;
+  $('statReload').style.width = `${Math.round(st.reload * 100)}%`;
+  const equipBtn = $('btnEquipGun') as HTMLButtonElement;
+  const buyBtn = $('btnBuyGun') as HTMLButtonElement;
+  equipBtn.textContent = equipped ? 'EQUIPPED' : 'EQUIP';
+  equipBtn.disabled = !owned || equipped;
+  if (owned) {
+    buyBtn.innerHTML = 'OWNED';
+    buyBtn.disabled = true;
+  } else {
+    buyBtn.innerHTML = `${COIN_SVG}<span>${gun.price}</span>`;
+    buyBtn.disabled = save.coins < gun.price;
   }
+  // grid: 6 guns + 2 locked coming-soon cells (design has 8)
+  const grid = $('gunGrid');
+  grid.innerHTML = '';
+  GUNS.forEach((g, i) => {
+    const cell = document.createElement('button');
+    cell.className = 'itemCell' + (i === shopIdx ? ' sel' : '');
+    const swatch = g.tint !== null ? '#' + g.tint.toString(16).padStart(6, '0') : '#dfe9f5';
+    const isOwned = save.owned.includes(g.id);
+    cell.innerHTML =
+      (save.equipped === g.id ? '<span class="cellBadge">EQUIPPED</span>' : '') +
+      `<span class="cellSwatch" style="background:${swatch}"></span>` +
+      `<span class="cellName">${g.name}</span>` +
+      (isOwned ? '' : `<span class="cellPrice">${COIN_SVG}${g.price}</span>`);
+    cell.onclick = () => { shopIdx = i; sfx.click(); renderShop(); };
+    grid.appendChild(cell);
+  });
+  for (let i = 0; i < 2; i++) {
+    const cell = document.createElement('button');
+    cell.className = 'itemCell';
+    cell.innerHTML = `${LOCK_SVG}<span class="cellName">Coming soon</span>`;
+    cell.onclick = () => { sfx.click(); shopToast('More snipers are coming soon.'); };
+    grid.appendChild(cell);
+  }
+  // 3D preview of the selected gun on the pedestal
+  if (!shopPreview) shopPreview = new Preview($('shopPreview'));
+  const gunGroup = buildGunGroup(gun);
+  gunGroup.scale.setScalar(1.9);
+  gunGroup.position.y = 0.85;
+  gunGroup.rotation.y = Math.PI / 2; // side profile like the design
+  shopPreview.setObject(gunGroup);
+  shopPreview.start();
+}
+
+// ============================== Customize screen ==============================
+type CustomTab = 'skins' | 'outfits' | 'gear' | 'emotes';
+let customTab: CustomTab = 'skins';
+let customIdx = Math.max(0, SKINS.findIndex(s => s.id === save.equippedSkin));
+
+function customItems(): { id: string; name: string; price: number }[] {
+  return customTab === 'emotes' ? EMOTES : SKINS;
+}
+function renderCustomize() {
+  updateCoinLabels();
+  document.querySelectorAll('#customTabs .customTab').forEach(el => {
+    el.classList.toggle('sel', (el as HTMLElement).dataset.tab === customTab);
+  });
+  const grid = $('customGrid');
+  const soon = $('customSoon');
+  const equipBtn = $('btnEquipCustom') as HTMLButtonElement;
+  if (customTab === 'outfits' || customTab === 'gear') {
+    grid.innerHTML = '';
+    grid.classList.add('hidden');
+    soon.classList.remove('hidden');
+    soon.innerHTML = `<b>${customTab === 'outfits' ? 'OUTFITS' : 'GEAR'} COMING SOON</b>` +
+      (customTab === 'outfits'
+        ? 'Hats, shirts and shoes are on the way. Skins and emotes work right now.'
+        : 'Backpacks and gadgets are on the way. Skins and emotes work right now.');
+    $('customName').textContent = customTab === 'outfits' ? 'Outfits' : 'Gear';
+    equipBtn.disabled = true;
+    $('equipCustomLabel').textContent = 'EQUIP';
+    renderCustomPreview();
+    return;
+  }
+  grid.classList.remove('hidden');
+  soon.classList.add('hidden');
+  const items = customItems();
+  customIdx = Math.min(customIdx, items.length - 1);
+  const sel = items[customIdx];
+  const ownedList = customTab === 'emotes' ? save.ownedEmotes : save.ownedSkins;
+  const equippedId = customTab === 'emotes' ? save.equippedEmote : save.equippedSkin;
+  $('customName').textContent = sel.name;
+  grid.innerHTML = '';
+  items.forEach((it, i) => {
+    const cell = document.createElement('button');
+    cell.className = 'itemCell' + (i === customIdx ? ' sel' : '');
+    const isOwned = ownedList.includes(it.id);
+    let art = '';
+    if (customTab === 'skins') {
+      const sk = SKINS[i];
+      const sw = sk.tint !== null ? '#' + sk.tint.toString(16).padStart(6, '0') : '#dfe9f5';
+      art = `<span class="cellSwatch" style="background:${sw}"></span>`;
+    } else {
+      art = `<svg viewBox="0 0 24 24" class="cellIcon" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10" r="1.4" fill="currentColor"/><circle cx="15" cy="10" r="1.4" fill="currentColor"/><path d="M7.5 14.5a5.5 5.5 0 0 0 9 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+    }
+    cell.innerHTML =
+      (equippedId === it.id ? '<span class="cellBadge">EQUIPPED</span>' : '') +
+      art +
+      `<span class="cellName">${it.name}</span>` +
+      (isOwned ? '' : `<span class="cellPrice">${COIN_SVG}${it.price}</span>`);
+    cell.onclick = () => { customIdx = i; sfx.click(); renderCustomize(); };
+    grid.appendChild(cell);
+  });
+  // pad to 8 cells like the design
+  for (let i = items.length; i < 8; i++) {
+    const cell = document.createElement('button');
+    cell.className = 'itemCell';
+    cell.innerHTML = `${LOCK_SVG}<span class="cellName">Coming soon</span>`;
+    cell.onclick = () => sfx.click();
+    grid.appendChild(cell);
+  }
+  const isOwned = ownedList.includes(sel.id);
+  equipBtn.disabled = equippedId === sel.id || (!isOwned && save.coins < sel.price);
+  $('equipCustomLabel').innerHTML = equippedId === sel.id
+    ? 'EQUIPPED'
+    : isOwned ? 'EQUIP' : `${sel.price} COINS`;
+  renderCustomPreview();
+}
+
+function renderCustomPreview() {
+  if (!customPreview) customPreview = new Preview($('customPreview'));
+  const skin = customTab === 'skins' ? SKINS[customIdx] : skinById(save.equippedSkin);
+  const { group, animations } = cloneModel(skin.model);
+  const bb = modelBBox(skin.model);
+  const h = bb.max.y - bb.min.y;
+  const s = 1.72 / h;
+  group.scale.setScalar(s);
+  group.position.y = -bb.min.y * s;
+  brightenMaterials(group);
+  if (skin.tint !== null) {
+    const tintCol = new THREE.Color(skin.tint);
+    group.traverse((o: any) => {
+      if (o.isMesh && o.material?.color) o.material.color.multiply(tintCol);
+    });
+  }
+  const holder = new THREE.Group();
+  holder.add(group);
+  // hold the equipped gun so the preview matches in-game
+  const gunGroup = buildGunGroup(gunById(save.equipped));
+  gunGroup.position.set(0.34, 1.32, 0.42);
+  holder.add(gunGroup);
+  const mixer = new THREE.AnimationMixer(group);
+  const clipName = customTab === 'emotes' ? EMOTES[customIdx].clip : 'holding-both';
+  const clip = animations.find(c => c.name === clipName) || animations.find(c => c.name === 'idle');
+  if (clip) mixer.clipAction(clip).play();
+  customPreview.setObject(holder, mixer);
+  customPreview.start();
+}
+
+// ============================== Map selection screen ==============================
+let mapIdx = Math.max(0, MAPS.findIndex(m => m.id === save.map));
+const MAP_ART: Record<string, string> = {
+  city: 'linear-gradient(180deg,#4fc3ff,#1d4e9e)',
+  forest: 'linear-gradient(180deg,#3ddc84,#146b32)',
+  desert: 'linear-gradient(180deg,#ffc21f,#b07a2e)',
+  snow: 'linear-gradient(180deg,#cfe6ff,#7b2fbe)',
+  beach: 'linear-gradient(180deg,#4fc3ff,#ff8f6e)',
+  space: 'linear-gradient(180deg,#3a3f8f,#0d1445)',
+};
+const MAP_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-7 4 5 3-4 4 6z" fill="currentColor"/><circle cx="17.5" cy="6.5" r="2.2" fill="currentColor"/></svg>`;
+function renderMapSelect() {
+  updateCoinLabels();
+  const grid = $('mapGrid');
+  grid.innerHTML = '';
+  MAPS.forEach((m, i) => {
+    const card = document.createElement('button');
+    card.className = 'mapCard' + (i === mapIdx ? ' sel' : '') + (m.locked ? ' locked' : '');
+    card.style.borderColor = m.border;
+    card.innerHTML =
+      (m.locked ? `<svg viewBox="0 0 24 24" class="mapLock" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="12" cy="15" r="2" fill="rgba(20,30,60,.7)"/></svg>` : '') +
+      `<span class="mapArt" style="background:${MAP_ART[m.id]}">${MAP_ICON}</span>` +
+      `<span class="mapName">${m.name}</span>`;
+    card.onclick = () => { mapIdx = i; sfx.click(); renderMapSelect(); };
+    grid.appendChild(card);
+  });
+  const sel = MAPS[mapIdx];
+  $('mapDetailName').textContent = sel.name;
+  $('mapDetailDesc').textContent = sel.desc;
+  ($('mapDetailArt') as HTMLElement).style.background = MAP_ART[sel.id];
+  $('mapDetailArt').innerHTML = MAP_ICON;
+  const btn = $('btnSelectMap') as HTMLButtonElement;
+  btn.disabled = sel.locked;
+  btn.textContent = sel.locked ? 'LOCKED' : save.map === sel.id ? 'SELECTED' : 'SELECT';
+}
+
+// ============================== Settings screen ==============================
+function renderSettings() {
+  updateCoinLabels();
+  ($('setMusic') as HTMLInputElement).value = String(Math.round(settings.music * 100));
+  ($('setSound') as HTMLInputElement).value = String(Math.round(settings.sound * 100));
+  ($('setSens') as HTMLInputElement).value = String(Math.round(settings.sensitivity * 100));
+  document.querySelectorAll('.gfxBtn').forEach(el => {
+    el.classList.toggle('sel', (el as HTMLElement).dataset.gfx === settings.graphics);
+  });
+  const vib = $('setVibrate');
+  vib.classList.toggle('on', settings.vibration);
+  vib.setAttribute('aria-checked', settings.vibration ? 'true' : 'false');
+  $('controlsVal').textContent = CONTROLS_LAYOUTS.find(c => c.id === settings.controls)?.name || 'Standard';
+}
+function saveSettingsNow() {
+  storeSettings(settings);
+  applySettings();
 }
 
 // ============================== Home screen: mode picker ==============================
@@ -1303,7 +1712,7 @@ function renderModePicker() {
       game.mode = m.id;
       sfx.click();
       renderModePicker();
-      if (mode === 'host') net.broadcast({ t: 'lobby', gameMode: game.mode });
+      if (mode === 'host') broadcastLobby();
     };
     row.appendChild(btn);
   }
@@ -1311,10 +1720,12 @@ function renderModePicker() {
 }
 
 // ============================== Role spinner reveal ==============================
-// Flow (Dawud's order): pick mode -> PLAY -> spinner reveals HIDER/SEEKER
-// -> round starts. Assignment decides the role first (balance always
-// 4 hiders / 2 seekers); the spinner only reveals it, never overrides it.
-const SPIN_SECS = 3.2;
+// Flow (Dawud's order): pick mode -> PLAY -> spinner flips HIDER/SEEKER,
+// gradually slowing down over 6 seconds, reveals the role at the 6-second
+// mark, brief beat to read it, then the round starts automatically.
+// No tap-to-reveal, no button. Assignment decides the role first (balance
+// always 4 hiders / 2 seekers); the spinner only reveals it.
+const SPIN_SECS = 7; // 6s of spinning + 1s beat on the revealed role
 let spinnerActive = false;
 let spinTimers: any[] = [];
 
@@ -1325,73 +1736,124 @@ function showRoleSpinner(final: Role, onDone: () => void) {
   const overlay = $('roleSpin');
   const win = $('roleSpinWindow');
   const txt = $('roleSpinText');
-  $('roleSpinMode').textContent = modeById(game.mode).name.toUpperCase();
-  $('roleSpinHint').textContent = 'Tap to reveal';
+  $('roleSpinMode').textContent = modeById(game.mode).name.toUpperCase() + ' • ' + mapById(currentMap).name.toUpperCase();
+  $('roleSpinHint').textContent = 'Spinning…';
   win.classList.remove('lockedHider', 'lockedSeeker');
   overlay.classList.remove('hidden');
-  const seq = spinSequence(final, 18);
-  // Ease-out flip schedule across the first ~2.2s, then hold the result.
-  const delays: number[] = [];
-  let total = 0;
-  for (let i = 0; i < seq.length; i++) { const d = 45 + i * i * 1.55; delays.push(d); total += d; }
-  const scale = 2200 / total;
-  let at = 0;
-  let landed = false;
-  const land = () => {
-    if (landed) return;
-    landed = true;
+  overlay.onclick = null;
+  // Flip schedule: fast at first, easing out so flips get slower and
+  // slower, landing exactly at 6 seconds. Interval grows quadratically.
+  const SPIN_MS = 6000;
+  const times: number[] = [];
+  let t = 0;
+  let interval = 55;
+  while (t + interval < SPIN_MS - 350) {
+    t += interval;
+    times.push(t);
+    interval *= 1.085;
+  }
+  // sequence must alternate and land on final
+  const seq = spinSequence(final, times.length + 1);
+  times.forEach((at, i) => {
+    spinTimers.push(setTimeout(() => {
+      txt.textContent = seq[i].toUpperCase();
+      txt.className = seq[i];
+      sfx.tick();
+    }, at));
+  });
+  // reveal at exactly 6 seconds
+  spinTimers.push(setTimeout(() => {
     txt.textContent = final.toUpperCase();
     txt.className = final + ' pop';
     win.classList.toggle('lockedHider', final === 'hider');
     win.classList.toggle('lockedSeeker', final === 'seeker');
     $('roleSpinHint').textContent = final === 'hider' ? 'Hide well. Fight back at night.' : 'Wait for night, then hunt.';
     sfx.lock();
-  };
-  seq.forEach((role, i) => {
-    at += delays[i] * scale;
-    spinTimers.push(setTimeout(() => {
-      if (landed) return;
-      txt.textContent = role.toUpperCase();
-      txt.className = role;
-      sfx.tick();
-      if (i === seq.length - 1) land();
-    }, at));
-  });
-  overlay.onclick = () => land(); // tap fast-forwards the flips, clock unchanged
+    vibrate(60);
+  }, SPIN_MS));
   spinTimers.push(setTimeout(() => {
     overlay.classList.add('hidden');
-    overlay.onclick = null;
     spinnerActive = false;
     onDone();
   }, SPIN_SECS * 1000));
 }
 
 // ============================== Lobby ==============================
-function refreshLobby() {
-  $('roomCodeLabel').textContent = net.code;
-  $('lobbyMode').textContent = `Mode: ${modeById(game.mode).name}`;
-  const list = $('playerList');
-  list.innerHTML = '';
-  const add = (chip: string, chipClass: string, label: string) => {
-    const li = document.createElement('li');
-    li.innerHTML = `<span class="tagChip ${chipClass}">${chip}</span>`;
-    li.appendChild(document.createTextNode(label));
-    list.appendChild(li);
-  };
+// ============================== Lobby ==============================
+function lobbyPlayers(): { id: string; name: string; tag: string; tagClass: string; ready: boolean }[] {
+  const out: { id: string; name: string; tag: string; tagClass: string; ready: boolean }[] = [];
   if (mode === 'host') {
-    add('HOST', '', 'You');
+    out.push({ id: game.localId, name: 'You', tag: 'HOST', tagClass: '', ready: myReady });
     let i = 1;
-    for (const [, h] of lobbyHumans) add('FRIEND', 'you', h.name || 'Friend ' + i++);
-    add('AI', 'bot', `Bots fill the rest (${TOTAL_ACTORS} players total)`);
-    $('btnStartGame').classList.remove('hidden');
-    $('lobbyWait').classList.add('hidden');
+    for (const [id, h] of lobbyHumans) {
+      out.push({ id, name: h.name || 'Friend ' + i++, tag: 'FRIEND', tagClass: 'you', ready: h.ready });
+    }
   } else {
-    add('HOST', '', 'Your friend');
-    add('YOU', 'you', 'You');
-    add('AI', 'bot', `Bots fill the rest (${TOTAL_ACTORS} players total)`);
-    $('btnStartGame').classList.add('hidden');
-    $('lobbyWait').classList.remove('hidden');
+    for (const p of guestLobbyPlayers) {
+      const isMe = p.id === game.localId;
+      out.push({
+        id: p.id,
+        name: isMe ? 'You' : p.name,
+        tag: isMe ? 'YOU' : 'FRIEND',
+        tagClass: isMe ? 'you' : '',
+        ready: isMe ? myReady : p.ready,
+      });
+    }
+    if (!out.length) {
+      out.push({ id: 'host', name: 'Your friend', tag: 'HOST', tagClass: '', ready: false });
+      out.push({ id: game.localId, name: 'You', tag: 'YOU', tagClass: 'you', ready: myReady });
+    }
   }
+  return out;
+}
+
+function refreshLobby() {
+  $('roomCodeLabel').textContent = net.code || '-----';
+  $('lobbyModeVal').textContent = modeById(game.mode).name;
+  $('lobbyMapVal').textContent = mapById(save.map).name;
+  const players = lobbyPlayers();
+  const slots = $('lobbySlots');
+  slots.innerHTML = '';
+  for (let i = 0; i < 8; i++) {
+    const div = document.createElement('div');
+    const p = players[i];
+    if (p) {
+      div.className = 'slot' + (p.ready ? ' isReady' : '');
+      div.innerHTML =
+        `<svg viewBox="0 0 24 24" class="slotAvatar" aria-hidden="true"><circle cx="12" cy="8" r="4.2" fill="currentColor"/><path d="M4 21c.9-4.4 4.1-6.7 8-6.7s7.1 2.3 8 6.7z" fill="currentColor"/></svg>` +
+        `<span class="slotName"></span>` +
+        `<span class="slotTag ${p.tagClass}">${p.tag}</span>` +
+        (p.ready ? '<span class="slotReady">READY</span>' : '');
+      div.querySelector('.slotName')!.textContent = p.name;
+    } else if (i < TOTAL_ACTORS) {
+      div.className = 'slot empty';
+      div.innerHTML =
+        `<svg viewBox="0 0 24 24" class="slotAvatar" aria-hidden="true"><circle cx="12" cy="8" r="4.2" fill="currentColor"/><path d="M4 21c.9-4.4 4.1-6.7 8-6.7s7.1 2.3 8 6.7z" fill="currentColor"/></svg>` +
+        `<span class="slotName">AI Bot</span><span class="slotTag bot">AI</span>`;
+    } else {
+      div.className = 'slot empty';
+      div.innerHTML =
+        `<svg viewBox="0 0 24 24" class="slotAvatar" aria-hidden="true"><circle cx="12" cy="8" r="4.2" fill="currentColor"/><path d="M4 21c.9-4.4 4.1-6.7 8-6.7s7.1 2.3 8 6.7z" fill="currentColor"/></svg>` +
+        `<span class="slotPlus">+</span>`;
+    }
+    slots.appendChild(div);
+  }
+  const isHost = mode === 'host';
+  $('btnStartGame').classList.toggle('hidden', !isHost);
+  $('lobbyWait').classList.toggle('hidden', isHost);
+  $('btnReady').classList.toggle('readyOn', myReady);
+  $('readyLabel').textContent = myReady ? 'READY!' : 'READY';
+}
+
+/** Host -> guests: full lobby state so every screen matches. */
+function broadcastLobby() {
+  if (mode !== 'host') return;
+  net.broadcast({
+    t: 'lobbyState',
+    gameMode: game.mode,
+    map: save.map,
+    players: lobbyPlayers().map(p => ({ id: p.id, name: p.id === game.localId ? 'Host' : p.name, ready: p.ready })),
+  });
 }
 
 function wireUI() {
@@ -1402,17 +1864,157 @@ function wireUI() {
     game.localId = 'local';
     startRound();
   };
-  $('btnShop').onclick = () => { sfx.click(); renderShop(); $('shop').classList.remove('hidden'); };
+  // ---- screens ----
+  $('btnShop').onclick = () => { sfx.click(); shopToast(''); openScreen('shop'); renderShop(); };
+  $('btnCloseShop').onclick = () => { sfx.click(); openScreen('menu'); };
+  $('shopPrev').onclick = () => { shopIdx = (shopIdx + GUNS.length - 1) % GUNS.length; sfx.click(); renderShop(); };
+  $('shopNext').onclick = () => { shopIdx = (shopIdx + 1) % GUNS.length; sfx.click(); renderShop(); };
+  $('btnEquipGun').onclick = () => {
+    const gun = GUNS[shopIdx];
+    if (!save.owned.includes(gun.id)) return;
+    save.equipped = gun.id;
+    storeSave(save);
+    sfx.click();
+    renderShop();
+  };
+  $('btnBuyGun').onclick = () => {
+    const gun = GUNS[shopIdx];
+    const left = tryBuy(save.coins, gun.price, save.owned, gun.id);
+    if (left === null) { shopToast('Not enough coins yet — win or lose, every game pays.'); return; }
+    save.coins = left;
+    save.owned.push(gun.id);
+    save.equipped = gun.id;
+    storeSave(save);
+    sfx.coin();
+    vibrate(40);
+    shopToast(`${gun.name} unlocked and equipped.`);
+    renderShop();
+  };
+  document.querySelectorAll('#shopTabs .catTab').forEach(el => {
+    (el as HTMLElement).onclick = () => {
+      sfx.click();
+      const cat = (el as HTMLElement).dataset.cat;
+      if (cat !== 'snipers') shopToast('Only snipers for now — pistols and shotguns are coming soon.');
+    };
+  });
+
+  $('btnCustomize').onclick = () => { sfx.click(); openScreen('customize'); renderCustomize(); };
+  $('btnCloseCustom').onclick = () => { sfx.click(); openScreen('menu'); };
+  document.querySelectorAll('#customTabs .customTab').forEach(el => {
+    (el as HTMLElement).onclick = () => {
+      customTab = (el as HTMLElement).dataset.tab as CustomTab;
+      customIdx = customTab === 'emotes'
+        ? Math.max(0, EMOTES.findIndex(e => e.id === save.equippedEmote))
+        : Math.max(0, SKINS.findIndex(k => k.id === save.equippedSkin));
+      sfx.click();
+      renderCustomize();
+    };
+  });
+  document.querySelectorAll('.sideSlot').forEach(el => {
+    (el as HTMLElement).onclick = () => {
+      customTab = (el as HTMLElement).dataset.goto as CustomTab;
+      sfx.click();
+      renderCustomize();
+    };
+  });
+  $('customPrev').onclick = () => {
+    const n = customItems().length;
+    customIdx = (customIdx + n - 1) % n;
+    sfx.click(); renderCustomize();
+  };
+  $('customNext').onclick = () => {
+    const n = customItems().length;
+    customIdx = (customIdx + 1) % n;
+    sfx.click(); renderCustomize();
+  };
+  $('btnEquipCustom').onclick = () => {
+    if (customTab !== 'skins' && customTab !== 'emotes') return;
+    const item = customItems()[customIdx];
+    const ownedList = customTab === 'emotes' ? save.ownedEmotes : save.ownedSkins;
+    if (!ownedList.includes(item.id)) {
+      const left = tryBuy(save.coins, item.price, ownedList, item.id);
+      if (left === null) return;
+      save.coins = left;
+      ownedList.push(item.id);
+      sfx.coin();
+      vibrate(40);
+    } else sfx.click();
+    if (customTab === 'emotes') save.equippedEmote = item.id;
+    else save.equippedSkin = item.id;
+    storeSave(save);
+    renderCustomize();
+  };
+
+  let mapReturnTo: 'menu' | 'lobby' = 'menu';
+  const openMapSelect = (from: 'menu' | 'lobby') => {
+    mapReturnTo = from;
+    mapIdx = Math.max(0, MAPS.findIndex(m => m.id === save.map));
+    openScreen('mapSelect');
+    renderMapSelect();
+  };
+  $('btnMap').onclick = () => { sfx.click(); openMapSelect('menu'); };
+  $('btnCloseMap').onclick = () => {
+    sfx.click();
+    if (mapReturnTo === 'lobby') { openScreen('lobby'); refreshLobby(); }
+    else openScreen('menu');
+  };
+  $('btnSelectMap').onclick = () => {
+    const sel = MAPS[mapIdx];
+    if (sel.locked) return;
+    save.map = sel.id;
+    storeSave(save);
+    rebuildWorld(sel.id);
+    sfx.coin();
+    if (mode === 'host') broadcastLobby();
+    if (mapReturnTo === 'lobby') { openScreen('lobby'); refreshLobby(); }
+    else openScreen('menu');
+    updateCoinLabels();
+  };
+
   $('btnHow').onclick = () => { sfx.click(); $('how').classList.remove('hidden'); };
   $('btnCloseHow').onclick = () => { sfx.click(); $('how').classList.add('hidden'); };
-  $('btnSettings').onclick = () => { sfx.click(); $('settings').classList.remove('hidden'); };
-  $('btnCloseSettings').onclick = () => { sfx.click(); $('settings').classList.add('hidden'); };
-  $('btnSound').onclick = () => {
-    muted = !muted;
-    $('btnSound').textContent = muted ? 'Sound: OFF' : 'Sound: ON';
-    if (!muted) sfx.click();
+
+  // ---- settings ----
+  $('btnSettings').onclick = () => { sfx.click(); openScreen('settings'); renderSettings(); };
+  $('btnCloseSettings').onclick = () => { sfx.click(); saveSettingsNow(); openScreen('menu'); };
+  $('btnSaveSettings').onclick = () => { saveSettingsNow(); sfx.coin(); openScreen('menu'); };
+  $('btnResetSettings').onclick = () => {
+    Object.assign(settings, DEFAULT_SETTINGS);
+    saveSettingsNow();
+    renderSettings();
+    sfx.click();
   };
-  $('btnCloseShop').onclick = () => { sfx.click(); $('shop').classList.add('hidden'); };
+  ($('setMusic') as HTMLInputElement).oninput = (e) => {
+    settings.music = Number((e.target as HTMLInputElement).value) / 100;
+    ensureAudio(); startMusic();
+    applySettings();
+  };
+  ($('setSound') as HTMLInputElement).oninput = (e) => {
+    settings.sound = Number((e.target as HTMLInputElement).value) / 100;
+    applySettings();
+  };
+  ($('setSound') as HTMLInputElement).onchange = () => sfx.click();
+  ($('setSens') as HTMLInputElement).oninput = (e) => {
+    settings.sensitivity = Number((e.target as HTMLInputElement).value) / 100;
+  };
+  document.querySelectorAll('.gfxBtn').forEach(el => {
+    (el as HTMLElement).onclick = () => {
+      settings.graphics = (el as HTMLElement).dataset.gfx as Settings['graphics'];
+      saveSettingsNow();
+      renderSettings();
+      sfx.click();
+    };
+  });
+  $('setVibrate').onclick = () => {
+    settings.vibration = !settings.vibration;
+    renderSettings();
+    if (settings.vibration) vibrate(60);
+    sfx.click();
+  };
+  $('controlsPrev').onclick = () => { settings.controls = cycleControls(settings.controls, -1); saveSettingsNow(); renderSettings(); sfx.click(); };
+  $('controlsNext').onclick = () => { settings.controls = cycleControls(settings.controls, 1); saveSettingsNow(); renderSettings(); sfx.click(); };
+
+  // ---- results ----
   $('btnAgain').onclick = () => {
     sfx.click();
     $('results').classList.add('hidden');
@@ -1428,9 +2030,13 @@ function wireUI() {
     sfx.click();
     net.close();
     lobbyHumans.clear();
+    guestLobbyPlayers = [];
+    myReady = false;
     mode = 'solo';
     showMenu();
   };
+
+  // ---- lobby ----
   $('btnHost').onclick = async () => {
     sfx.click();
     $('netStatus').textContent = 'Creating room…';
@@ -1439,12 +2045,11 @@ function wireUI() {
       mode = 'host';
       game.localId = net.myId;
       lobbyHumans.clear();
+      myReady = false;
       $('netStatus').textContent = '';
       game.phase = 'lobby';
-      $('menu').classList.add('hidden');
-      $('lobby').classList.remove('hidden');
+      openScreen('lobby');
       refreshLobby();
-      banner('');
       centerMsg(`Room code: ${code}`, 4000);
     } catch (e: any) {
       $('netStatus').textContent = e.message || 'Could not create room.';
@@ -1454,7 +2059,7 @@ function wireUI() {
     sfx.click();
     const row = $('joinRow');
     row.classList.toggle('hidden');
-    if (!row.classList.contains('hidden')) ($('joinCode') as HTMLInputElement).focus();
+    if (!$('joinRow').classList.contains('hidden')) ($('joinCode') as HTMLInputElement).focus();
   };
   $('btnJoinGo').onclick = async () => {
     sfx.click();
@@ -1465,14 +2070,46 @@ function wireUI() {
       await net.join(code);
       mode = 'guest';
       game.localId = net.myId;
+      myReady = false;
+      guestLobbyPlayers = [];
       $('netStatus').textContent = '';
       game.phase = 'lobby';
-      $('menu').classList.add('hidden');
-      $('lobby').classList.remove('hidden');
+      openScreen('lobby');
       refreshLobby();
-      net.send('host', { t: 'hello', pref: '', gun: save.equipped });
+      net.send('host', { t: 'hello', pref: '', gun: save.equipped, skin: save.equippedSkin });
     } catch (e: any) {
       $('netStatus').textContent = e.message || 'Could not join.';
+    }
+  };
+  $('btnReady').onclick = () => {
+    myReady = !myReady;
+    sfx.click();
+    if (myReady) vibrate(35);
+    refreshLobby();
+    if (mode === 'host') broadcastLobby();
+    else net.send('host', { t: 'ready', ready: myReady });
+  };
+  $('lobbyModeBtn').onclick = () => {
+    if (mode !== 'host') { centerMsg('The host picks the mode.', 1800); return; }
+    const i = MODES.findIndex(m => m.id === game.mode);
+    game.mode = MODES[(i + 1) % MODES.length].id;
+    sfx.click();
+    renderModePicker();
+    refreshLobby();
+    broadcastLobby();
+  };
+  $('lobbyMapBtn').onclick = () => {
+    if (mode !== 'host') { centerMsg('The host picks the map.', 1800); return; }
+    sfx.click();
+    openMapSelect('lobby');
+  };
+  $('btnCopyCode').onclick = async () => {
+    sfx.click();
+    try {
+      await navigator.clipboard.writeText(net.code);
+      $('lobbyHint').textContent = 'Code copied — send it to your friends.';
+    } catch {
+      $('lobbyHint').textContent = 'Room code: ' + net.code;
     }
   };
   $('btnStartGame').onclick = () => { sfx.click(); if (mode === 'host') startRound(); };
@@ -1480,6 +2117,8 @@ function wireUI() {
     sfx.click();
     net.close();
     lobbyHumans.clear();
+    guestLobbyPlayers = [];
+    myReady = false;
     mode = 'solo';
     showMenu();
   };
@@ -1488,13 +2127,14 @@ function wireUI() {
 // ============================== Net handlers ==============================
 function wireNet() {
   net.onGuestJoin = (id) => {
-    lobbyHumans.set(id, { name: '', pref: 'hider', gun: 'scout' });
+    lobbyHumans.set(id, { name: '', pref: 'hider', gun: 'scout', skin: 'classic', ready: false });
     refreshLobby();
+    broadcastLobby();
     sfx.coin();
   };
   net.onGuestLeave = (id) => {
     lobbyHumans.delete(id);
-    if (game.phase === 'lobby') refreshLobby();
+    if (game.phase === 'lobby') { refreshLobby(); broadcastLobby(); }
     else {
       const a = game.actors.find(x => x.id === id);
       if (a && a.alive) { a.alive = false; a.hp = 0; killFeed(`${a.name} left`); checkWin(); }
@@ -1511,11 +2151,16 @@ function wireNet() {
   net.onMessage = (fromId, msg: NetMsg) => {
     if (mode === 'host') {
       if (msg.t === 'hello') {
-        const h = lobbyHumans.get(fromId) || { name: '', pref: 'hider', gun: 'scout' };
-        h.pref = msg.pref === 'seeker' ? 'seeker' : 'hider'; h.gun = msg.gun;
+        const h = lobbyHumans.get(fromId) || { name: '', pref: 'hider', gun: 'scout', skin: 'classic', ready: false };
+        h.pref = msg.pref === 'seeker' ? 'seeker' : 'hider';
+        h.gun = msg.gun;
+        h.skin = msg.skin || 'classic';
         lobbyHumans.set(fromId, h);
         refreshLobby();
-        net.send(fromId, { t: 'lobby', gameMode: game.mode });
+        broadcastLobby();
+      } else if (msg.t === 'ready') {
+        const h = lobbyHumans.get(fromId);
+        if (h) { h.ready = !!msg.ready; refreshLobby(); broadcastLobby(); }
       } else if (msg.t === 'input') {
         const a = game.actors.find(x => x.id === fromId);
         if (a) {
@@ -1528,18 +2173,20 @@ function wireNet() {
       return;
     }
     // guest receiving
-    if (msg.t === 'lobby') {
-      if (msg.gameMode) { game.mode = msg.gameMode; refreshLobby(); }
+    if (msg.t === 'lobbyState') {
+      if (msg.gameMode) game.mode = msg.gameMode;
+      if (msg.map) { save.map = msg.map; }
+      if (Array.isArray(msg.players)) guestLobbyPlayers = msg.players;
+      if (game.phase === 'lobby') refreshLobby();
     } else if (msg.t === 'start') {
       if (msg.gameMode) game.mode = msg.gameMode;
+      if (msg.map) rebuildWorld(msg.map);
       buildGuestRoster(msg.roster);
       game.phase = 'hide';
       game.phaseEndsAt = nowS() + msg.phaseEndsIn;
       game.winner = '';
       const me = localActor();
-      $('menu').classList.add('hidden');
-      $('lobby').classList.add('hidden');
-      $('results').classList.add('hidden');
+      hideAllScreens();
       showRoleSpinner(me?.role ?? 'hider', () => {
         showGameUI();
         centerMsg(me?.role === 'seeker' ? 'Wait for night, then hunt.' : 'RUN AND HIDE. 30 seconds.', 3600);
@@ -1595,13 +2242,18 @@ function wireNet() {
     } else if (msg.t === 'infected') {
       banner('YOU GOT INFECTED');
       centerMsg('You are a seeker now. Hunt the hiders.', 3600);
-      sfx.infect(); damageFlash();
+      sfx.infect(); damageFlash(); vibrate([70, 60, 140]);
     } else if (msg.t === 'hurt') {
-      sfx.hurt(); damageFlash();
+      sfx.hurt(); damageFlash(); vibrate(90);
     } else if (msg.t === 'end') {
       game.phase = 'end';
       game.winner = msg.winner;
       applyCoins(msg.lines, msg.total, msg.winner);
+      for (const a of game.actors) {
+        if (a.alive && a.role === msg.winner && !a.isBot) a.emoteClip = emoteById(save.equippedEmote).clip;
+      }
+      const meEnd = localActor();
+      if (meEnd && meEnd.role === msg.winner) vibrate([60, 50, 60, 50, 140]);
       showResults(msg.winner);
     }
   };
@@ -1611,7 +2263,7 @@ function buildGuestRoster(roster: any[]) {
   for (const a of game.actors) a.dispose();
   game.actors = [];
   roster.forEach((r, i) => {
-    const a = new Actor(r.id, r.id === game.localId ? 'You' : r.name, r.isBot, i);
+    const a = new Actor(r.id, r.id === game.localId ? 'You' : r.name, r.isBot, i, skinById(r.skin || 'classic'));
     a.isLocal = r.id === game.localId;
     a.setRole(r.role);
     a.setGun(gunById(r.gun));
@@ -1676,7 +2328,7 @@ function loop() {
     game.nightT = 0.12 + 0.1 * Math.sin(now * 0.11);
   }
   world.setNight(game.nightT);
-  if (!$('menu').classList.contains('hidden')) return; // home screen covers the city
+  if (game.phase === 'menu' || game.phase === 'lobby') return; // menu screens cover the city
   updateCamera(dt);
   updateEffects(now, dt);
   renderer.render(scene, camera);
@@ -1686,7 +2338,9 @@ function loop() {
 (async () => {
   try {
     await loadAllModels();
-    world = buildWorld(scene);
+    world = buildWorld(scene, save.map);
+    currentMap = mapById(save.map).id;
+    applySettings();
     wireUI();
     wireNet();
     setupTouch();
@@ -1701,7 +2355,7 @@ function loop() {
 
 // Debug/testing hooks (harmless in production)
 (window as any).__ms = {
-  game, save, startRound, net, showRoleSpinner, setMode: (m: GameMode) => { game.mode = m; renderModePicker(); },
+  game, save, settings, startRound, net, showRoleSpinner, rebuildWorld, setMode: (m: GameMode) => { game.mode = m; renderModePicker(); },
   setPhaseEndsIn: (s: number) => { game.phaseEndsAt = nowS() + s; },
   actors: () => game.actors.map(a => ({ name: a.name, role: a.role, hp: a.hp, alive: a.alive, x: +a.pos.x.toFixed(1), z: +a.pos.z.toFixed(1), bot: a.isBot, state: a.bot.state })),
 };
