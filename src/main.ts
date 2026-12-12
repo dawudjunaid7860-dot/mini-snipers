@@ -1,7 +1,6 @@
 import './style.css';
 import artCoins from './art-coins.png';
-import artRifle from './art-rifle.png';
-import artMoonLamp from './art-moon-lamp.png';
+import homeBanner from './home-banner.jpg';
 import * as THREE from 'three';
 import { loadAllModels, cloneModel, modelBBox } from './assets';
 import { buildWorld, collideCircle, raycastWorld, hasLOS, litAmount, World } from './world';
@@ -407,7 +406,6 @@ const game = {
   nightT: 0,
   actors: [] as Actor[],
   localId: 'local',
-  rolePref: 'hider' as Role,
   mode: 'nighthunt' as GameMode,
   winner: '' as '' | Role,
   startedAt: 0,
@@ -429,11 +427,11 @@ function buildRoster() {
   for (const a of game.actors) a.dispose();
   game.actors = [];
   const humans: { id: string; name: string; pref: string; gun: string }[] = [
-    { id: game.localId, name: 'You', pref: game.rolePref, gun: save.equipped },
+    { id: game.localId, name: 'You', pref: mode === 'solo' ? spinRole() : '', gun: save.equipped },
   ];
   if (mode === 'host') {
     let i = 1;
-    for (const [id, h] of lobbyHumans) humans.push({ id, name: h.name || `Friend ${i++}`, pref: h.pref, gun: h.gun });
+    for (const [id, h] of lobbyHumans) humans.push({ id, name: h.name || `Friend ${i++}`, pref: '', gun: h.gun });
   }
   // decide seeker slots: honor prefs first, then fill
   const slots: { id: string; name: string; isBot: boolean; gun: string }[] = humans.map(h => ({ id: h.id, name: h.name, isBot: false, gun: h.gun }));
@@ -478,16 +476,22 @@ function startRound() {
     a.netPos.copy(a.pos); a.netYaw = a.yaw;
   }
   game.phase = 'hide';
-  game.phaseEndsAt = nowS() + HIDE_TIME;
+  // Role spinner runs first; the hide clock includes it, so nobody loses
+  // hiding time while their role is being revealed.
+  game.phaseEndsAt = nowS() + SPIN_SECS + HIDE_TIME;
   game.winner = '';
   game.startedAt = nowS();
-  showGameUI();
-  const me = localActor();
-  banner(me?.role === 'seeker' ? 'YOU ARE A SEEKER' : 'YOU ARE A HIDER');
-  centerMsg(me?.role === 'seeker' ? 'Wait for night, then hunt.' : 'RUN AND HIDE. 30 seconds.', 3600);
   if (mode === 'host') {
-    net.broadcast({ t: 'start', roster: rosterMsg(), phaseEndsIn: HIDE_TIME, gameMode: game.mode });
+    net.broadcast({ t: 'start', roster: rosterMsg(), phaseEndsIn: SPIN_SECS + HIDE_TIME, gameMode: game.mode });
   }
+  const me = localActor();
+  $('menu').classList.add('hidden');
+  $('lobby').classList.add('hidden');
+  $('results').classList.add('hidden');
+  showRoleSpinner(me?.role ?? 'hider', () => {
+    showGameUI();
+    centerMsg(me?.role === 'seeker' ? 'Wait for night, then hunt.' : 'RUN AND HIDE. 30 seconds.', 3600);
+  });
 }
 
 function rosterMsg() {
@@ -1151,12 +1155,8 @@ function damageFlash() {
 }
 const GUN_SVG = `<svg viewBox="0 0 48 24" aria-hidden="true"><path d="M3 13h25l3-3h9l2 3h3v3h-9l-2 6h-5l1.6-6H18l-2.4 5H10l2-5H3z" fill="currentColor"/><rect x="21" y="6" width="11" height="4" rx="2" fill="currentColor"/><circle cx="40" cy="14.5" r="1.6" fill="currentColor"/></svg>`;
 const COIN_SVG = `<img class="coinIcon coinArt" src="${artCoins}" alt="" aria-hidden="true" draggable="false" />`;
-// AI menu art cutouts (transparent PNGs) decorating the home screen / shop.
-const ART: Record<string, string> = { coins: artCoins, rifle: artRifle, moonLamp: artMoonLamp };
-document.querySelectorAll<HTMLImageElement>('img[data-art]').forEach(img => {
-  const src = ART[img.dataset.art ?? ''];
-  if (src) img.src = src;
-});
+// Home screen hero art: cropped from Dawud's ChatGPT design image.
+($('heroArt') as HTMLImageElement).src = homeBanner;
 function updateCoinLabels() {
   $('menuCoins').innerHTML = `${COIN_SVG}<span>${save.coins}</span>`;
   $('shopCoins').innerHTML = `${COIN_SVG}<span>${save.coins}</span>`;
@@ -1220,11 +1220,14 @@ function showMenu() {
   $('results').classList.add('hidden');
   $('lobby').classList.add('hidden');
   $('shop').classList.add('hidden');
+  $('how').classList.add('hidden');
+  $('settings').classList.add('hidden');
+  $('roleSpin').classList.add('hidden');
+  spinnerActive = false;
   $('menu').classList.remove('hidden');
   $('scope').classList.add('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
   updateCoinLabels();
-  updatePreviewGun();
 }
 function showResults(winner: Role) {
   const me = localActor();
@@ -1274,18 +1277,17 @@ function renderShop() {
       save.equipped = g.id;
       storeSave(save);
       renderShop();
-      updatePreviewGun();
     };
     row.appendChild(btn);
     list.appendChild(row);
   }
 }
 
-// ============================== Home screen: mode + role picker ==============================
+// ============================== Home screen: mode picker ==============================
 const MODE_ICONS: Record<GameMode, string> = {
   nighthunt: `<svg viewBox="0 0 24 24" class="modeIcon" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" fill="currentColor"/><path d="M17.5 3.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" fill="currentColor"/></svg>`,
   oneshot: `<svg viewBox="0 0 24 24" class="modeIcon" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 1v7M12 16v7M1 12h7M16 12h7" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg>`,
-  infected: `<svg viewBox="0 0 24 24" class="modeIcon" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M19.1 4.9l-2.8 2.8M7.7 16.3l-2.8 2.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`,
+  infected: `<svg viewBox="0 0 24 24" class="modeIcon" aria-hidden="true"><circle cx="12" cy="12" r="2.1" fill="currentColor"/><path d="M12 8.6c-.9-2.5.6-5.6 3.4-6.4.5 2.9-1 5.5-3.4 6.4zM15 13.7c2.6.5 4.5 3.2 4 6-2.8-.8-4.4-3.4-4-6zM9 13.7c.4 2.6-1.2 5.2-4 6-.5-2.8 1.4-5.5 4-6z" fill="currentColor"/><path d="M9.8 4.2A9 9 0 0 1 12 3.9c2.2 0 4.2.8 5.8 2.1M19.6 9.4A9 9 0 0 1 21 12c0 2.3-.9 4.4-2.3 6M4.4 9.4A9 9 0 0 0 3 12c0 2.3.9 4.4 2.3 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>`,
 };
 
 function renderModePicker() {
@@ -1293,7 +1295,7 @@ function renderModePicker() {
   row.innerHTML = '';
   for (const m of MODES) {
     const btn = document.createElement('button');
-    btn.className = 'modeCard' + (game.mode === m.id ? ' sel' : '');
+    btn.className = 'modeCard ' + m.id + (game.mode === m.id ? ' sel' : '');
     btn.setAttribute('role', 'radio');
     btn.setAttribute('aria-checked', game.mode === m.id ? 'true' : 'false');
     btn.innerHTML = `${MODE_ICONS[m.id]}<b>${m.name}</b><small>${m.tagline}</small>`;
@@ -1308,149 +1310,63 @@ function renderModePicker() {
   $('modeDesc').textContent = modeById(game.mode).desc;
 }
 
-let spinning = false;
+// ============================== Role spinner reveal ==============================
+// Flow (Dawud's order): pick mode -> PLAY -> spinner reveals HIDER/SEEKER
+// -> round starts. Assignment decides the role first (balance always
+// 4 hiders / 2 seekers); the spinner only reveals it, never overrides it.
+const SPIN_SECS = 3.2;
+let spinnerActive = false;
 let spinTimers: any[] = [];
-function setPickedRole(role: Role, pop = false) {
-  game.rolePref = role;
-  const txt = $('rouletteText');
-  txt.textContent = role.toUpperCase();
-  txt.className = role + (pop ? ' pop' : '');
-  const win = $('rouletteWindow');
-  win.classList.toggle('lockedHider', role === 'hider');
-  win.classList.toggle('lockedSeeker', role === 'seeker');
-  $('roleHint').textContent = role === 'hider'
-    ? 'You are a HIDER this round. Hide well, fight back at night. Spin again if you want.'
-    : 'You are a SEEKER this round. Wait for night, then hunt. Spin again if you want.';
-}
-function spinRoulette() {
-  if (spinning) return;
-  spinning = true;
-  const btn = $('btnSpin') as HTMLButtonElement;
-  btn.disabled = true;
-  btn.textContent = 'SPINNING';
-  const final = spinRole();
-  const seq = spinSequence(final, 16);
-  const txt = $('rouletteText');
-  $('rouletteWindow').classList.remove('lockedHider', 'lockedSeeker');
-  let delay = 55;
+
+function showRoleSpinner(final: Role, onDone: () => void) {
+  spinnerActive = true;
+  spinTimers.forEach(clearTimeout);
+  spinTimers = [];
+  const overlay = $('roleSpin');
+  const win = $('roleSpinWindow');
+  const txt = $('roleSpinText');
+  $('roleSpinMode').textContent = modeById(game.mode).name.toUpperCase();
+  $('roleSpinHint').textContent = 'Tap to reveal';
+  win.classList.remove('lockedHider', 'lockedSeeker');
+  overlay.classList.remove('hidden');
+  const seq = spinSequence(final, 18);
+  // Ease-out flip schedule across the first ~2.2s, then hold the result.
+  const delays: number[] = [];
+  let total = 0;
+  for (let i = 0; i < seq.length; i++) { const d = 45 + i * i * 1.55; delays.push(d); total += d; }
+  const scale = 2200 / total;
+  let at = 0;
+  let landed = false;
+  const land = () => {
+    if (landed) return;
+    landed = true;
+    txt.textContent = final.toUpperCase();
+    txt.className = final + ' pop';
+    win.classList.toggle('lockedHider', final === 'hider');
+    win.classList.toggle('lockedSeeker', final === 'seeker');
+    $('roleSpinHint').textContent = final === 'hider' ? 'Hide well. Fight back at night.' : 'Wait for night, then hunt.';
+    sfx.lock();
+  };
   seq.forEach((role, i) => {
+    at += delays[i] * scale;
     spinTimers.push(setTimeout(() => {
+      if (landed) return;
       txt.textContent = role.toUpperCase();
       txt.className = role;
       sfx.tick();
-      if (i === seq.length - 1) {
-        spinning = false;
-        btn.disabled = false;
-        btn.textContent = 'SPIN AGAIN';
-        setPickedRole(final, true);
-        sfx.lock();
-      }
-    }, delay));
-    delay += 55 + i * i * 2.1; // ease-out: flips slow down as it lands
+      if (i === seq.length - 1) land();
+    }, at));
   });
-}
-function cancelSpin() {
-  spinTimers.forEach(clearTimeout);
-  spinTimers = [];
-  if (spinning) {
-    spinning = false;
-    const btn = $('btnSpin') as HTMLButtonElement;
-    btn.disabled = false;
-    btn.textContent = 'SPIN AGAIN';
-    setPickedRole(game.rolePref);
-  }
+  overlay.onclick = () => land(); // tap fast-forwards the flips, clock unchanged
+  spinTimers.push(setTimeout(() => {
+    overlay.classList.add('hidden');
+    overlay.onclick = null;
+    spinnerActive = false;
+    onDone();
+  }, SPIN_SECS * 1000));
 }
 
-// ============================== Home screen: character preview ==============================
-let preview: {
-  renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera;
-  group: THREE.Group; mixer: THREE.AnimationMixer; gunHolder: THREE.Group;
-} | null = null;
-
-function initPreview() {
-  const box = $('previewBox');
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.18;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  box.appendChild(renderer.domElement);
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 60);
-  camera.position.set(0.6, 1.65, 4.6);
-  camera.lookAt(0, 0.92, 0);
-  scene.add(new THREE.HemisphereLight(0xd8ecff, 0x3a4a8f, 1.15));
-  const key = new THREE.DirectionalLight(0xfff0d0, 2.6);
-  key.position.set(3, 5, 4);
-  key.castShadow = true;
-  key.shadow.mapSize.set(512, 512);
-  scene.add(key);
-  const rim = new THREE.DirectionalLight(0x6ec6ff, 1.1);
-  rim.position.set(-4, 3, -3);
-  scene.add(rim);
-  const group = new THREE.Group();
-  // Podium
-  const podium = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.05, 1.22, 0.22, 36),
-    new THREE.MeshStandardMaterial({ color: 0x2b3a8f, roughness: 0.45 }),
-  );
-  podium.position.y = -0.11;
-  podium.receiveShadow = true;
-  group.add(podium);
-  const ring = new THREE.Mesh(
-    new THREE.RingGeometry(1.06, 1.2, 40),
-    new THREE.MeshBasicMaterial({ color: 0xffd23f, side: THREE.DoubleSide }),
-  );
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.005;
-  group.add(ring);
-  // Kenney Mini Character holding the equipped Kenney blaster
-  const { group: body, animations } = cloneModel('character-male-a');
-  const bb = modelBBox('character-male-a');
-  const sc = 1.72 / (bb.max.y - bb.min.y);
-  body.scale.setScalar(sc);
-  body.position.y = -bb.min.y * sc;
-  brightenMaterials(body);
-  group.add(body);
-  const mixer = new THREE.AnimationMixer(body);
-  const hold = animations.find(c => c.name === 'holding-both') || animations.find(c => c.name === 'idle');
-  if (hold) mixer.clipAction(hold).play();
-  const gunHolder = new THREE.Group();
-  gunHolder.position.set(0.34, 1.32, 0.42);
-  group.add(gunHolder);
-  scene.add(group);
-  preview = { renderer, scene, camera, group, mixer, gunHolder };
-  updatePreviewGun();
-}
-
-function updatePreviewGun() {
-  const gun = gunById(save.equipped);
-  $('previewGun').innerHTML = `${gun.name}<small>${gun.damage} damage • ${gun.reload}s reload • ${gun.zoom}x zoom${gun.laser ? ' • laser sight' : ''}</small>`;
-  if (!preview) return;
-  preview.gunHolder.clear();
-  preview.gunHolder.add(buildGunGroup(gun));
-}
-
-function renderPreview(dt: number) {
-  if (!preview || $('menu').classList.contains('hidden')) return;
-  const box = $('previewBox');
-  const w = box.clientWidth, h = box.clientHeight;
-  if (w > 0 && h > 0) {
-    const size = new THREE.Vector2();
-    preview.renderer.getSize(size);
-    if (Math.abs(size.x - w) > 2 || Math.abs(size.y - h) > 2) {
-      preview.renderer.setSize(w, h);
-      preview.camera.aspect = w / h;
-      preview.camera.updateProjectionMatrix();
-    }
-  }
-  preview.group.rotation.y += dt * 0.75;
-  preview.mixer.update(dt);
-  preview.renderer.render(preview.scene, preview.camera);
-}
-
+// ============================== Lobby ==============================
 function refreshLobby() {
   $('roomCodeLabel').textContent = net.code;
   $('lobbyMode').textContent = `Mode: ${modeById(game.mode).name}`;
@@ -1480,17 +1396,22 @@ function refreshLobby() {
 
 function wireUI() {
   renderModePicker();
-  $('btnSpin').onclick = () => spinRoulette();
-  $('pickHider').onclick = () => { cancelSpin(); setPickedRole('hider', true); sfx.click(); };
-  $('pickSeeker').onclick = () => { cancelSpin(); setPickedRole('seeker', true); sfx.click(); };
   $('btnSolo').onclick = () => {
-    cancelSpin();
     sfx.click();
     mode = 'solo';
     game.localId = 'local';
     startRound();
   };
   $('btnShop').onclick = () => { sfx.click(); renderShop(); $('shop').classList.remove('hidden'); };
+  $('btnHow').onclick = () => { sfx.click(); $('how').classList.remove('hidden'); };
+  $('btnCloseHow').onclick = () => { sfx.click(); $('how').classList.add('hidden'); };
+  $('btnSettings').onclick = () => { sfx.click(); $('settings').classList.remove('hidden'); };
+  $('btnCloseSettings').onclick = () => { sfx.click(); $('settings').classList.add('hidden'); };
+  $('btnSound').onclick = () => {
+    muted = !muted;
+    $('btnSound').textContent = muted ? 'Sound: OFF' : 'Sound: ON';
+    if (!muted) sfx.click();
+  };
   $('btnCloseShop').onclick = () => { sfx.click(); $('shop').classList.add('hidden'); };
   $('btnAgain').onclick = () => {
     sfx.click();
@@ -1511,7 +1432,6 @@ function wireUI() {
     showMenu();
   };
   $('btnHost').onclick = async () => {
-    cancelSpin();
     sfx.click();
     $('netStatus').textContent = 'Creating room…';
     try {
@@ -1530,8 +1450,13 @@ function wireUI() {
       $('netStatus').textContent = e.message || 'Could not create room.';
     }
   };
-  $('btnJoin').onclick = async () => {
-    cancelSpin();
+  $('btnJoin').onclick = () => {
+    sfx.click();
+    const row = $('joinRow');
+    row.classList.toggle('hidden');
+    if (!row.classList.contains('hidden')) ($('joinCode') as HTMLInputElement).focus();
+  };
+  $('btnJoinGo').onclick = async () => {
     sfx.click();
     const code = ($('joinCode') as HTMLInputElement).value.trim().toUpperCase();
     if (code.length < 4) { $('netStatus').textContent = 'Type the 5-letter room code first!'; return; }
@@ -1545,7 +1470,7 @@ function wireUI() {
       $('menu').classList.add('hidden');
       $('lobby').classList.remove('hidden');
       refreshLobby();
-      net.send('host', { t: 'hello', pref: game.rolePref, gun: save.equipped });
+      net.send('host', { t: 'hello', pref: '', gun: save.equipped });
     } catch (e: any) {
       $('netStatus').textContent = e.message || 'Could not join.';
     }
@@ -1611,10 +1536,14 @@ function wireNet() {
       game.phase = 'hide';
       game.phaseEndsAt = nowS() + msg.phaseEndsIn;
       game.winner = '';
-      showGameUI();
       const me = localActor();
-      banner(me?.role === 'seeker' ? 'YOU ARE A SEEKER' : 'YOU ARE A HIDER');
-      centerMsg(me?.role === 'seeker' ? 'Wait for night, then hunt.' : 'RUN AND HIDE. 30 seconds.', 3600);
+      $('menu').classList.add('hidden');
+      $('lobby').classList.add('hidden');
+      $('results').classList.add('hidden');
+      showRoleSpinner(me?.role ?? 'hider', () => {
+        showGameUI();
+        centerMsg(me?.role === 'seeker' ? 'Wait for night, then hunt.' : 'RUN AND HIDE. 30 seconds.', 3600);
+      });
     } else if (msg.t === 'state') {
       game.phase = msg.phase;
       game.phaseEndsAt = nowS() + msg.endsIn;
@@ -1736,7 +1665,7 @@ function loop() {
         if (!a.isLocal) a.yaw = turnToward(a.yaw, a.netYaw, dt * 10);
       }
       if (game.phase === 'end') game.nightT = Math.max(0, game.nightT - dt / 4);
-    } else {
+    } else if (!spinnerActive) {
       if (me) me.input = readLocalInput();
       simulate(dt);
     }
@@ -1747,11 +1676,7 @@ function loop() {
     game.nightT = 0.12 + 0.1 * Math.sin(now * 0.11);
   }
   world.setNight(game.nightT);
-  if (!$('menu').classList.contains('hidden')) {
-    // Home screen covers the city: render only the character preview.
-    renderPreview(dt);
-    return;
-  }
+  if (!$('menu').classList.contains('hidden')) return; // home screen covers the city
   updateCamera(dt);
   updateEffects(now, dt);
   renderer.render(scene, camera);
@@ -1765,11 +1690,8 @@ function loop() {
     wireUI();
     wireNet();
     setupTouch();
-    initPreview();
     updateCoinLabels();
-    setPickedRole(spinRole());
     $('loading').classList.add('hidden');
-    spinRoulette();
     loop();
   } catch (err) {
     console.error(err);
@@ -1779,7 +1701,7 @@ function loop() {
 
 // Debug/testing hooks (harmless in production)
 (window as any).__ms = {
-  game, save, startRound, net, spinRoulette, setMode: (m: GameMode) => { game.mode = m; renderModePicker(); },
+  game, save, startRound, net, showRoleSpinner, setMode: (m: GameMode) => { game.mode = m; renderModePicker(); },
   setPhaseEndsIn: (s: number) => { game.phaseEndsAt = nowS() + s; },
   actors: () => game.actors.map(a => ({ name: a.name, role: a.role, hp: a.hp, alive: a.alive, x: +a.pos.x.toFixed(1), z: +a.pos.z.toFixed(1), bot: a.isBot, state: a.bot.state })),
 };
