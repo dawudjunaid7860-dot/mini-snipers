@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-12 — Fixes: range drop, scope accuracy, instant fire, spinning, smart hiders, map pass, app icon
+- Target range sinks and disappears at hunt start (seekers released instantly, fresh next round, synced in multiplayer); scoped shots land exactly on the red dot (camera was offset right of the shot ray) and fire the instant FIRE/mouse is pressed; fixed characters spinning (torso lean accumulated every frame); AI hiders pick scored dark/covered spots, freeze crouched near seekers, relocate when shot at, and enemy name tags no longer show through walls; map pass grounded floating props (lit windows were off-facade, ramp rails had no posts, target discs floated), fixed person-scale (giant fence/crates/dumpsters, stretched buildings now true proportions with plinths), calmer palettes; Dawud's logo is now the favicon/apple-touch/PWA icon with a standalone landscape manifest.
+
 ## 2026-12-12 — Big upgrade: guns, graphics, sounds, rooftops, maps, outfits
 - Guns rebuilt as procedural sniper rifles (src/guns.ts): long barrel,
   muzzle brake/suppressor, handguard, bolt, magazine, stock, real scope
