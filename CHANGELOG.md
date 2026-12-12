@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-11 — AI art cutouts on the home screen
+- AI-generated transparent cutouts (backgrounds removed): sniper rifle hero art under the title and in the gun shop, moon + streetlight by the title, golden coin stack in the coin counter, shop button and results.
+
 ## 2026-12-11 — Home screen, modes, bigger city, visual overhaul
 - New home screen: AI-generated day-to-night city backdrop, glass panels,
   mode cards, role roulette (spin to land on Hider or Seeker, re-spin or
