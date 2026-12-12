@@ -106,7 +106,8 @@ export interface SaveData {
   equippedSkin: string;
   ownedEmotes: string[];
   equippedEmote: string;
-  map: string;
+  // No saved map: every round rolls a random map (Dawud, 2026-12-12).
+  // Old saves may still carry a `map` field; it is ignored on load.
 }
 
 const KEY = 'mini-snipers-save-v1';
@@ -115,7 +116,7 @@ export function loadSave(): SaveData {
   const fresh: SaveData = {
     coins: 0, owned: ['scout'], equipped: 'scout', wins: 0, games: 0,
     ownedSkins: ['classic', 'sunny'], equippedSkin: 'classic',
-    ownedEmotes: ['yes'], equippedEmote: 'yes', map: 'city',
+    ownedEmotes: ['yes'], equippedEmote: 'yes',
   };
   try {
     const raw = localStorage.getItem(KEY);
@@ -137,7 +138,6 @@ export function loadSave(): SaveData {
         equippedSkin: ownedSkins.includes(s.equippedSkin) ? s.equippedSkin : 'classic',
         ownedEmotes: ownedEmotes.length ? ownedEmotes : fresh.ownedEmotes,
         equippedEmote: ownedEmotes.includes(s.equippedEmote) ? s.equippedEmote : 'yes',
-        map: typeof s.map === 'string' ? s.map : 'city',
       };
     }
   } catch { /* ignore */ }

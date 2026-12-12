@@ -5,7 +5,6 @@ import shopBanner from './art-shop-banner.jpg';
 import lobbyBanner from './art-lobby-banner.jpg';
 import settingsBanner from './art-settings-banner.jpg';
 import customBanner from './art-custom-banner.jpg';
-import mapBanner from './art-map-banner.jpg';
 import * as THREE from 'three';
 import { loadAllModels, cloneModel, modelBBox } from './assets';
 import { buildWorld, collideCircle, raycastWorld, hasLOS, litAmount, World } from './world';
@@ -17,7 +16,7 @@ import {
   Settings, DEFAULT_SETTINGS, loadSettings, storeSettings,
   graphicsPreset, CONTROLS_LAYOUTS, cycleControls,
 } from './settings';
-import { MAPS, MapDef, mapById } from './maps';
+import { mapById, randomMapId } from './maps';
 import { Net, NetMsg } from './net';
 import { MODES, GameMode, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from './modes';
 
@@ -153,7 +152,9 @@ addEventListener('resize', () => {
 });
 
 let world: World;
-let currentMap = mapById(save.map).id;
+// No map picking (Dawud, 2026-12-12): every round rolls a random map.
+// The menu backdrop starts on a random one too.
+let currentMap = randomMapId();
 function rebuildWorld(mapId: string) {
   const def = mapById(mapId);
   if (world && def.id === currentMap) return;
@@ -568,7 +569,10 @@ function buildRoster() {
 }
 
 function startRound() {
-  rebuildWorld(save.map);
+  // Random map every round (solo, PLAY AGAIN, and host START all land
+  // here). Host broadcasts the pick in the start message below so every
+  // guest loads the identical map.
+  rebuildWorld(randomMapId());
   buildRoster();
   const hiders = game.actors.filter(a => a.role === 'hider');
   const seekers = game.actors.filter(a => a.role === 'seeker');
@@ -1278,17 +1282,15 @@ const COIN_SVG = `<img class="coinIcon coinArt" src="${artCoins}" alt="" aria-hi
 ($('lobbyBanner') as HTMLImageElement).src = lobbyBanner;
 ($('settingsBanner') as HTMLImageElement).src = settingsBanner;
 ($('customBanner') as HTMLImageElement).src = customBanner;
-($('mapBanner') as HTMLImageElement).src = mapBanner;
 function updateCoinLabels() {
   const html = `${COIN_SVG}<span>${save.coins}</span>`;
-  for (const id of ['menuCoins', 'shopCoins', 'settingsCoins', 'customCoins', 'mapCoins', 'coinHud']) {
+  for (const id of ['menuCoins', 'shopCoins', 'settingsCoins', 'customCoins', 'coinHud']) {
     const el = document.getElementById(id);
     if (el) el.innerHTML = html;
   }
   $('menuRecord').textContent = `${save.wins} wins / ${save.games} games`;
-  $('menuMapLabel').textContent = 'MAP: ' + mapById(save.map).name.toUpperCase();
 }
-const SCREEN_IDS = ['menu', 'shop', 'lobby', 'settings', 'customize', 'mapSelect', 'how', 'results'];
+const SCREEN_IDS = ['menu', 'shop', 'lobby', 'settings', 'customize', 'how', 'results'];
 function hideAllScreens() {
   for (const id of SCREEN_IDS) $(id).classList.add('hidden');
   stopPreviews();
@@ -1637,42 +1639,6 @@ function renderCustomPreview() {
   customPreview.start();
 }
 
-// ============================== Map selection screen ==============================
-let mapIdx = Math.max(0, MAPS.findIndex(m => m.id === save.map));
-const MAP_ART: Record<string, string> = {
-  city: 'linear-gradient(180deg,#4fc3ff,#1d4e9e)',
-  forest: 'linear-gradient(180deg,#3ddc84,#146b32)',
-  desert: 'linear-gradient(180deg,#ffc21f,#b07a2e)',
-  snow: 'linear-gradient(180deg,#cfe6ff,#7b2fbe)',
-  beach: 'linear-gradient(180deg,#4fc3ff,#ff8f6e)',
-  space: 'linear-gradient(180deg,#3a3f8f,#0d1445)',
-};
-const MAP_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-7 4 5 3-4 4 6z" fill="currentColor"/><circle cx="17.5" cy="6.5" r="2.2" fill="currentColor"/></svg>`;
-function renderMapSelect() {
-  updateCoinLabels();
-  const grid = $('mapGrid');
-  grid.innerHTML = '';
-  MAPS.forEach((m, i) => {
-    const card = document.createElement('button');
-    card.className = 'mapCard' + (i === mapIdx ? ' sel' : '') + (m.locked ? ' locked' : '');
-    card.style.borderColor = m.border;
-    card.innerHTML =
-      (m.locked ? `<svg viewBox="0 0 24 24" class="mapLock" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="12" cy="15" r="2" fill="rgba(20,30,60,.7)"/></svg>` : '') +
-      `<span class="mapArt" style="background:${MAP_ART[m.id]}">${MAP_ICON}</span>` +
-      `<span class="mapName">${m.name}</span>`;
-    card.onclick = () => { mapIdx = i; sfx.click(); renderMapSelect(); };
-    grid.appendChild(card);
-  });
-  const sel = MAPS[mapIdx];
-  $('mapDetailName').textContent = sel.name;
-  $('mapDetailDesc').textContent = sel.desc;
-  ($('mapDetailArt') as HTMLElement).style.background = MAP_ART[sel.id];
-  $('mapDetailArt').innerHTML = MAP_ICON;
-  const btn = $('btnSelectMap') as HTMLButtonElement;
-  btn.disabled = sel.locked;
-  btn.textContent = sel.locked ? 'LOCKED' : save.map === sel.id ? 'SELECTED' : 'SELECT';
-}
-
 // ============================== Settings screen ==============================
 function renderSettings() {
   updateCoinLabels();
@@ -1810,7 +1776,6 @@ function lobbyPlayers(): { id: string; name: string; tag: string; tagClass: stri
 function refreshLobby() {
   $('roomCodeLabel').textContent = net.code || '-----';
   $('lobbyModeVal').textContent = modeById(game.mode).name;
-  $('lobbyMapVal').textContent = mapById(save.map).name;
   const players = lobbyPlayers();
   const slots = $('lobbySlots');
   slots.innerHTML = '';
@@ -1851,7 +1816,6 @@ function broadcastLobby() {
   net.broadcast({
     t: 'lobbyState',
     gameMode: game.mode,
-    map: save.map,
     players: lobbyPlayers().map(p => ({ id: p.id, name: p.id === game.localId ? 'Host' : p.name, ready: p.ready })),
   });
 }
@@ -1943,32 +1907,6 @@ function wireUI() {
     else save.equippedSkin = item.id;
     storeSave(save);
     renderCustomize();
-  };
-
-  let mapReturnTo: 'menu' | 'lobby' = 'menu';
-  const openMapSelect = (from: 'menu' | 'lobby') => {
-    mapReturnTo = from;
-    mapIdx = Math.max(0, MAPS.findIndex(m => m.id === save.map));
-    openScreen('mapSelect');
-    renderMapSelect();
-  };
-  $('btnMap').onclick = () => { sfx.click(); openMapSelect('menu'); };
-  $('btnCloseMap').onclick = () => {
-    sfx.click();
-    if (mapReturnTo === 'lobby') { openScreen('lobby'); refreshLobby(); }
-    else openScreen('menu');
-  };
-  $('btnSelectMap').onclick = () => {
-    const sel = MAPS[mapIdx];
-    if (sel.locked) return;
-    save.map = sel.id;
-    storeSave(save);
-    rebuildWorld(sel.id);
-    sfx.coin();
-    if (mode === 'host') broadcastLobby();
-    if (mapReturnTo === 'lobby') { openScreen('lobby'); refreshLobby(); }
-    else openScreen('menu');
-    updateCoinLabels();
   };
 
   $('btnHow').onclick = () => { sfx.click(); $('how').classList.remove('hidden'); };
@@ -2098,11 +2036,6 @@ function wireUI() {
     refreshLobby();
     broadcastLobby();
   };
-  $('lobbyMapBtn').onclick = () => {
-    if (mode !== 'host') { centerMsg('The host picks the map.', 1800); return; }
-    sfx.click();
-    openMapSelect('lobby');
-  };
   $('btnCopyCode').onclick = async () => {
     sfx.click();
     try {
@@ -2175,7 +2108,6 @@ function wireNet() {
     // guest receiving
     if (msg.t === 'lobbyState') {
       if (msg.gameMode) game.mode = msg.gameMode;
-      if (msg.map) { save.map = msg.map; }
       if (Array.isArray(msg.players)) guestLobbyPlayers = msg.players;
       if (game.phase === 'lobby') refreshLobby();
     } else if (msg.t === 'start') {
@@ -2338,8 +2270,7 @@ function loop() {
 (async () => {
   try {
     await loadAllModels();
-    world = buildWorld(scene, save.map);
-    currentMap = mapById(save.map).id;
+    world = buildWorld(scene, currentMap);
     applySettings();
     wireUI();
     wireNet();

@@ -1,6 +1,8 @@
 // Map variants: pure definitions (unit-testable). world.ts turns each
 // definition into a real arena — palette, prop density and building mix
 // change, while hide spots / patrol / lights / spawns stay valid.
+// Dawud's order (2026-12-12): no map picking — every round rolls a random
+// map from the unlocked pool. Locked defs join the pool when built.
 
 export type MapId = 'city' | 'forest' | 'desert' | 'snow' | 'beach' | 'space';
 
@@ -84,4 +86,11 @@ export function mapById(id: string): MapDef {
 
 export function unlockedMaps(): MapDef[] {
   return MAPS.filter(m => !m.locked);
+}
+
+/** Random playable map for a round. rng injectable for unit tests. */
+export function randomMapId(rng: () => number = Math.random): MapId {
+  const pool = unlockedMaps();
+  const i = Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)));
+  return pool[i].id;
 }
