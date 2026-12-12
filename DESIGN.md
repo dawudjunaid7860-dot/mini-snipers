@@ -95,3 +95,40 @@ city. Mitigations in place: capped pixel ratio, no post chain, small-prop
 shadows off, menu renders preview only. If a phone dips under ~45fps,
 first levers are shadow map 1024 and fewer lamp point lights (see
 BACKLOG).
+
+## Screens (2026-12-11, from Dawud's ChatGPT designs)
+Banner art for each screen is cropped from his design images
+(src/art-*-banner.jpg); panels/buttons are real HTML/CSS in the same chunky
+glossy style. No fake buttons: anything not built yet is labeled locked /
+coming soon (pistol + shotgun tabs, outfits + gear tabs, 3 of 6 maps,
+2 shop grid cells).
+
+- **Gun Shop** — 3D preview (own small renderer, spotlight pedestal,
+  rotating Kenney blaster), stat bars derived from real gun data
+  (`gunStats`), rarity tiers by price (`gunRarity`), buy/equip via coins +
+  localStorage.
+- **Multiplayer Lobby** — host broadcasts `lobbyState` (mode, map, players,
+  ready flags) on every change; guests send `ready`; host START begins the
+  round, spinner reveals roles on every client. 8 slots: humans first, AI
+  fill-ins up to 6 actors, then empty.
+- **Settings** (`src/settings.ts`, localStorage `mini-snipers-settings-v1`)
+  — music = generated Web Audio chord-pad loop through its own gain; sound
+  = SFX gain; sensitivity scales mouse + touch look; graphics presets set
+  pixel-ratio cap / shadows / shadow-map size; vibration gates
+  `navigator.vibrate` on hurt/elimination/win; controls layouts mirror or
+  enlarge touch buttons. Live-apply, SAVE persists, RESET restores defaults.
+- **Customize** — SKINS: 8 variants (Kenney character models + tints, 2
+  free, 250–1500 coins), equipped skin applies in-game, syncs to friends
+  (hello + roster), bots get random skins. EMOTES: 6 coin/free victory
+  animations played by winners at round end. Preview shows the character
+  holding the equipped gun; emote tab plays the selected animation.
+- **Maps** (`src/maps.ts`) — Sunny City / Forest Town / Desert Town are
+  palette + density variants of the same layout skeleton (building tints,
+  ground/patch colors, tree scale/count, house ratio, tower scale, sky
+  colors), so hide spots, bot nav, lights and colliders work identically.
+  World rebuilds on map change (`rebuildWorld` + `World.dispose`); host's
+  map is sent in lobby state and the start message. Snow/Beach/Moon cards
+  are locked coming-soon.
+- **Spinner** — flips with quadratically growing intervals over 6s
+  (27 flips, last ~5.2s), reveals at exactly 6s, 1s beat, round starts.
+  No tap, no button. Simulation stays gated during the spin.

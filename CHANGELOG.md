@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-12-11 — Five new screens from Dawud's designs + 6-second spinner
+- Role spinner: no tap-to-reveal. It flips HIDER/SEEKER, gradually slowing
+  over 6 seconds, reveals the role at the 6-second mark, brief beat, then
+  the round starts automatically (solo, play again, and every multiplayer
+  client). Hide clock still includes spin time so it stays fair.
+- Gun Shop screen: orange banner cropped from his design, rotating 3D gun
+  on a spotlight pedestal with arrows, name + rarity pill, DAMAGE / RANGE /
+  RELOAD bars from real gun data, EQUIP + buy-with-coins, 8-cell grid
+  (6 snipers + 2 locked coming-soon). Pistol/shotgun tabs honestly say
+  coming soon — snipers only for now.
+- Multiplayer Lobby screen: blue banner with his two characters, room code
+  + copy button, MODE and MAP selectors (host taps to change, guests see it
+  live), 8 player slots (friends, AI bot fill-ins, empty +), READY button
+  that syncs to everyone, START for the host, BACK to leave. Create Room
+  and Join With Code both land here.
+- Settings screen: MUSIC (generated Web Audio loop), SOUND, SENSITIVITY
+  sliders, GRAPHICS Low/Medium/High (pixel ratio + shadows + shadow size),
+  VIBRATION toggle (buzzes on hits/eliminations where supported), CONTROLS
+  layouts (Standard / Left-Hand / Big Buttons), RESET + SAVE. All persist.
+- Customize screen: character on a glowing podium holding your gun, arrows
+  + side slots, SKINS tab (8 skins, 2 free, rest coin-locked, applies
+  in-game and shows to friends), EMOTES tab (6 victory emotes played on a
+  win), OUTFITS/GEAR honestly marked coming soon. CUSTOMIZE button added
+  to the home screen.
+- Map Selection screen: 6 cards, 3 real playable maps — Sunny City, Forest
+  Town (green, more trees, more houses), Desert Town (sand palette, taller
+  towers) — plus Snow Village / Beach Town / Moon Base locked coming soon.
+  Pick from the home screen MAP button or the lobby; host's map carries to
+  guests. Same hide spots/bot nav on every map.
+
 ## 2026-12-11 — Home screen matches Dawud's design + role spinner flow
 - Home screen rebuilt to match his ChatGPT design image: hero banner cropped from the image itself, real coin counter over the art's pill, giant green PLAY, GAME MODE panel with blue/red/purple mode cards, CREATE ROOM / JOIN WITH CODE, GUN SHOP / HOW TO PLAY / SETTINGS row — all real chunky glossy buttons.
 - New flow: pick mode, press PLAY, full-screen spinner reveals HIDER or SEEKER, then the round starts (also for friend rooms; assignment keeps 4v2 balance, spinner only reveals). Home-screen role roulette and 3D preview retired.

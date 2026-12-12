@@ -106,31 +106,327 @@
         </button>
       </div>
 
+      <div class="bottomRow two">
+        <button id="btnCustomize" class="greyBtn">
+          <svg viewBox="0 0 24 24" class="greyIcon" aria-hidden="true"><circle cx="12" cy="7.5" r="4" fill="currentColor"/><path d="M4 21c.9-4.2 4-6.4 8-6.4s7.1 2.2 8 6.4z" fill="currentColor"/></svg>
+          <span>CUSTOMIZE</span>
+        </button>
+        <button id="btnMap" class="greyBtn">
+          <svg viewBox="0 0 24 24" class="greyIcon" aria-hidden="true"><path d="M12 2.5a6.5 6.5 0 0 1 6.5 6.5c0 4.8-6.5 12.5-6.5 12.5S5.5 13.8 5.5 9A6.5 6.5 0 0 1 12 2.5z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="rgba(20,30,60,.65)"/></svg>
+          <span id="menuMapLabel">MAP</span>
+        </button>
+      </div>
+
       <p class="menuFoot"><span id="menuRecord"></span><br/>Models: Kenney.nl (CC0) &nbsp;•&nbsp; Menu art: AI generated</p>
     </div>
   </div>
 </div>
 
-<!-- Lobby (multiplayer) -->
-<div id="lobby" class="hidden">
-  <div id="lobbyCard" class="card">
-    <h2>Room <span id="roomCodeLabel"></span></h2>
-    <p id="lobbyMode"></p>
-    <p id="lobbyHint">Share the code with your friends.</p>
-    <ul id="playerList"></ul>
-    <button id="btnStartGame" class="bigBtn hidden">START GAME</button>
-    <p id="lobbyWait" class="hidden">Waiting for the host to start…</p>
-    <button id="btnLeaveLobby" class="medBtn">Leave</button>
+<!-- ================= GUN SHOP screen ================= -->
+<div id="shop" class="screen hidden">
+  <div class="screenCol">
+    <div class="screenHero">
+      <img id="shopBanner" class="screenBanner" alt="Gun Shop" draggable="false" />
+      <button id="btnCloseShop" class="backBtn" aria-label="Back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4L7.5 12l8 8" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div id="shopCoins" class="coinPill screenCoins"></div>
+    </div>
+    <div class="screenBody">
+      <div class="previewPanel">
+        <div id="shopPreview" class="preview3d"></div>
+        <button id="shopPrev" class="arrowBtn left" aria-label="Previous gun">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4L7 12l9 8z" fill="currentColor"/></svg>
+        </button>
+        <button id="shopNext" class="arrowBtn right" aria-label="Next gun">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l9 8-9 8z" fill="currentColor"/></svg>
+        </button>
+      </div>
+
+      <div class="glassPanel">
+        <div class="shopInfoRow">
+          <div class="shopNameCol">
+            <div id="shopGunName" class="namePlate">Scout</div>
+            <div id="shopRarity" class="rarityPill"></div>
+            <p id="shopGunDesc" class="shopDesc"></p>
+          </div>
+          <div class="statCol">
+            <div class="statRow"><span class="statLabel">
+              <svg viewBox="0 0 24 24" class="statIcon" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 1v7M12 16v7M1 12h7M16 12h7" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg>
+              DAMAGE</span><div class="statBar"><div id="statDamage"></div></div></div>
+            <div class="statRow"><span class="statLabel">
+              <svg viewBox="0 0 24 24" class="statIcon" aria-hidden="true"><path d="M3 5l8 7-8 7M12 5l8 7-8 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              RANGE</span><div class="statBar"><div id="statRange"></div></div></div>
+            <div class="statRow"><span class="statLabel">
+              <svg viewBox="0 0 24 24" class="statIcon" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              RELOAD</span><div class="statBar"><div id="statReload"></div></div></div>
+          </div>
+        </div>
+        <div class="shopBtnRow">
+          <button id="btnEquipGun" class="chunkBtn blue">EQUIP</button>
+          <button id="btnBuyGun" class="chunkBtn green"></button>
+        </div>
+      </div>
+
+      <div class="catTabs" id="shopTabs">
+        <button class="catTab sel" data-cat="snipers" aria-label="Snipers">
+          <svg viewBox="0 0 48 24" class="catIcon wide" aria-hidden="true"><path d="M3 13h25l3-3h9l2 3h3v3h-9l-2 6h-5l1.6-6H18l-2.4 5H10l2-5H3z" fill="currentColor"/><rect x="21" y="6" width="11" height="4" rx="2" fill="currentColor"/></svg>
+        </button>
+        <button class="catTab locked" data-cat="pistols" aria-label="Pistols coming soon">
+          <svg viewBox="0 0 48 24" class="catIcon wide" aria-hidden="true"><path d="M4 6h34v6H24l-2 10h-8l2.4-10H4z" fill="currentColor"/></svg>
+        </button>
+        <button class="catTab locked" data-cat="shotguns" aria-label="Shotguns coming soon">
+          <svg viewBox="0 0 48 24" class="catIcon wide" aria-hidden="true"><path d="M2 12h30l4-3h8v5h-12l-2 5h-6l1.6-5H10l-2 4H4l1-4H2z" fill="currentColor"/></svg>
+        </button>
+        <button class="catTab locked" data-cat="secret" aria-label="Locked category">
+          <svg viewBox="0 0 24 24" class="catIcon" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="12" cy="15" r="2" fill="rgba(20,30,60,.7)"/></svg>
+        </button>
+      </div>
+      <div id="shopToast" class="screenToast"></div>
+
+      <div class="glassPanel gridPanel">
+        <div id="gunGrid" class="itemGrid"></div>
+      </div>
+    </div>
   </div>
 </div>
 
-<!-- Shop -->
-<div id="shop" class="hidden">
-  <div id="shopCard" class="card">
-    <h2>Gun Shop</h2>
-    <div id="shopCoins" class="coinPill center"></div>
-    <div id="gunList"></div>
-    <button id="btnCloseShop" class="bigBtn">DONE</button>
+<!-- ================= MULTIPLAYER LOBBY screen ================= -->
+<div id="lobby" class="screen hidden">
+  <div class="screenCol">
+    <div class="screenHero">
+      <img id="lobbyBanner" class="screenBanner" alt="Multiplayer Lobby" draggable="false" />
+    </div>
+    <div class="screenBody">
+      <div class="glassPanel lobbyTop">
+        <div class="lobbyCodeCol">
+          <div class="lobbyLabel">ROOM CODE</div>
+          <div class="codeRow">
+            <div id="roomCodeLabel" class="codePlate">-----</div>
+            <button id="btnCopyCode" class="copyBtn" aria-label="Copy room code">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4H6.5A2.5 2.5 0 0 0 4 6.5v9A2.5 2.5 0 0 0 6.5 18H8" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>
+            </button>
+          </div>
+          <p id="lobbyHint">Share the code with your friends.</p>
+        </div>
+        <div class="lobbySelCol">
+          <button id="lobbyModeBtn" class="selRow">
+            <svg viewBox="0 0 24 24" class="selIcon" aria-hidden="true"><path d="M7 7h10a5 5 0 0 1 5 5v1.5a3.5 3.5 0 0 1-6.2 2.2L14.6 14H9.4l-1.2 1.7A3.5 3.5 0 0 1 2 13.5V12a5 5 0 0 1 5-5z" fill="currentColor"/><path d="M7.5 10v4M5.5 12h4" stroke="rgba(20,30,60,.65)" stroke-width="1.8" stroke-linecap="round"/><circle cx="16" cy="10.8" r="1.2" fill="rgba(20,30,60,.65)"/><circle cx="18.2" cy="13" r="1.2" fill="rgba(20,30,60,.65)"/></svg>
+            <span class="selLabel">MODE</span>
+            <span id="lobbyModeVal" class="selVal">Night Hunt</span>
+            <svg viewBox="0 0 24 24" class="selChev" aria-hidden="true"><path d="M5 9l7 7 7-7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="lobbyMapBtn" class="selRow">
+            <svg viewBox="0 0 24 24" class="selIcon" aria-hidden="true"><path d="M12 2.5a6.5 6.5 0 0 1 6.5 6.5c0 4.8-6.5 12.5-6.5 12.5S5.5 13.8 5.5 9A6.5 6.5 0 0 1 12 2.5z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="rgba(20,30,60,.65)"/></svg>
+            <span class="selLabel">MAP</span>
+            <span id="lobbyMapVal" class="selVal">Sunny City</span>
+            <svg viewBox="0 0 24 24" class="selChev" aria-hidden="true"><path d="M5 9l7 7 7-7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="glassPanel gridPanel">
+        <div id="lobbySlots" class="slotGrid"></div>
+      </div>
+
+      <div class="lobbyBtns">
+        <button id="btnLeaveLobby" class="chunkBtn grey backChunk">
+          <svg viewBox="0 0 24 24" class="chunkIcon" aria-hidden="true"><path d="M15.5 4L7.5 12l8 8" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          BACK
+        </button>
+        <div class="lobbyBtnStack">
+          <button id="btnReady" class="chunkBtn green">
+            <svg viewBox="0 0 24 24" class="chunkIcon" aria-hidden="true"><path d="M4 12.5l5.5 5.5L20 6.5" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span id="readyLabel">READY</span>
+          </button>
+          <button id="btnStartGame" class="chunkBtn orange">
+            <svg viewBox="0 0 24 24" class="chunkIcon" aria-hidden="true"><path d="M7 4l14 8-14 8z" fill="currentColor"/></svg>
+            START
+          </button>
+          <p id="lobbyWait" class="hidden">Waiting for the host to start…</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= SETTINGS screen ================= -->
+<div id="settings" class="screen hidden">
+  <div class="screenCol">
+    <div class="screenHero">
+      <img id="settingsBanner" class="screenBanner" alt="Settings" draggable="false" />
+      <button id="btnCloseSettings" class="backBtn" aria-label="Back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H6M11 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div id="settingsCoins" class="coinPill screenCoins"></div>
+    </div>
+    <div class="screenBody">
+      <div class="glassPanel settingsPanel">
+        <div class="setRow">
+          <span class="setIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18.5V5l11-2v13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><circle cx="6.5" cy="18.5" r="2.8" fill="currentColor"/><circle cx="17.5" cy="16" r="2.8" fill="currentColor"/></svg></span>
+          <span class="setLabel">MUSIC</span>
+          <input id="setMusic" class="setSlider" type="range" min="0" max="100" value="50" aria-label="Music volume" />
+        </div>
+        <div class="setRow">
+          <span class="setIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L13 19V5L7.5 9.5z" fill="currentColor"/><path d="M16 9a4.2 4.2 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></span>
+          <span class="setLabel">SOUND</span>
+          <input id="setSound" class="setSlider" type="range" min="0" max="100" value="90" aria-label="Sound volume" />
+        </div>
+        <div class="setRow">
+          <span class="setIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 1v7M12 16v7M1 12h7M16 12h7" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg></span>
+          <span class="setLabel">SENSITIVITY</span>
+          <input id="setSens" class="setSlider" type="range" min="40" max="200" value="100" aria-label="Look sensitivity" />
+        </div>
+        <div class="setRow">
+          <span class="setIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12.5" rx="2" fill="currentColor"/><path d="M9 21h6M12 17v4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+          <span class="setLabel">GRAPHICS</span>
+          <div class="gfxRow" role="radiogroup" aria-label="Graphics quality">
+            <button class="gfxBtn" data-gfx="low">LOW</button>
+            <button class="gfxBtn" data-gfx="medium">MED</button>
+            <button class="gfxBtn" data-gfx="high">HIGH</button>
+          </div>
+        </div>
+        <div class="setRow">
+          <span class="setIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M3.5 8v8M20.5 8v8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+          <span class="setLabel">VIBRATION</span>
+          <button id="setVibrate" class="toggleBtn" role="switch" aria-checked="true" aria-label="Vibration"><span class="toggleKnob"></span></button>
+        </div>
+        <div class="setRow">
+          <span class="setIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a5 5 0 0 1 5 5v1.5a3.5 3.5 0 0 1-6.2 2.2L14.6 14H9.4l-1.2 1.7A3.5 3.5 0 0 1 2 13.5V12a5 5 0 0 1 5-5z" fill="currentColor"/><path d="M7.5 10v4M5.5 12h4" stroke="rgba(20,30,60,.65)" stroke-width="1.8" stroke-linecap="round"/><circle cx="16" cy="10.8" r="1.2" fill="rgba(20,30,60,.65)"/><circle cx="18.2" cy="13" r="1.2" fill="rgba(20,30,60,.65)"/></svg></span>
+          <span class="setLabel">CONTROLS</span>
+          <div class="controlsPick">
+            <button id="controlsPrev" class="pickArrow" aria-label="Previous controls layout">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4L7.5 12l8 8" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <span id="controlsVal">Standard</span>
+            <button id="controlsNext" class="pickArrow" aria-label="Next controls layout">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 4l8 8-8 8" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="screenBtnRow">
+        <button id="btnResetSettings" class="chunkBtn blue">
+          <svg viewBox="0 0 24 24" class="chunkIcon" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          RESET
+        </button>
+        <button id="btnSaveSettings" class="chunkBtn green">
+          <svg viewBox="0 0 24 24" class="chunkIcon" aria-hidden="true"><path d="M4 12.5l5.5 5.5L20 6.5" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          SAVE
+        </button>
+      </div>
+      <p class="settingsNote">Settings apply right away and save on this device. Your coins, guns and skins save automatically too.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ================= CHARACTER CUSTOMIZATION screen ================= -->
+<div id="customize" class="screen hidden">
+  <div class="screenCol">
+    <div class="screenHero">
+      <img id="customBanner" class="screenBanner" alt="Character Customization" draggable="false" />
+      <div id="customCoins" class="coinPill screenCoins"></div>
+    </div>
+    <div class="screenBody">
+      <div class="customStage">
+        <div class="sideSlots left">
+          <button class="sideSlot" data-goto="outfits" aria-label="Outfits">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16a8 6.5 0 0 1 13.5-4L21 14.5c.6 1-.2 2-1.4 2H5.5C4.2 16.5 3.5 16.3 4 16z" fill="currentColor"/><path d="M3 19h18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+          </button>
+          <button class="sideSlot" data-goto="gear" aria-label="Gear">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h18l-1.6 5.2a3 3 0 0 1-5.7.6L12 12l-1.7 2.8a3 3 0 0 1-5.7-.6z" fill="currentColor"/><path d="M3 9l2.5-3h13L21 9" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+          <button class="sideSlot" data-goto="gear" aria-label="Gear">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V7a5 5 0 0 1 10 0v1h1.5A2.5 2.5 0 0 1 21 10.5V19a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 19v-8.5A2.5 2.5 0 0 1 5.5 8z" fill="currentColor"/><rect x="8.5" y="13" width="7" height="5.5" rx="1.6" fill="rgba(20,30,60,.55)"/></svg>
+          </button>
+        </div>
+        <div class="previewPanel customPreview">
+          <div id="customPreview" class="preview3d"></div>
+          <button id="customPrev" class="arrowBtn left gold" aria-label="Previous">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4L7 12l9 8z" fill="currentColor"/></svg>
+          </button>
+          <button id="customNext" class="arrowBtn right gold" aria-label="Next">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l9 8-9 8z" fill="currentColor"/></svg>
+          </button>
+        </div>
+        <div class="sideSlots right">
+          <button class="sideSlot" data-goto="outfits" aria-label="Outfits">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4L3.5 7.5 6 11l2-1v10h8V10l2 1 2.5-3.5L15 4a3 3 0 0 1-6 0z" fill="currentColor"/></svg>
+          </button>
+          <button class="sideSlot" data-goto="outfits" aria-label="Outfits">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10l1.2 18h-5L12 10l-1.2 11h-5z" fill="currentColor"/></svg>
+          </button>
+          <button class="sideSlot" data-goto="outfits" aria-label="Outfits">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h6v8l8 3.5c1.2.5 2 1.4 2 2.7V20H5z" fill="currentColor"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="customName" class="namePlate center">Classic</div>
+
+      <div class="customTabs" id="customTabs">
+        <button class="customTab sel" data-tab="skins">
+          <svg viewBox="0 0 24 24" class="tabIcon" aria-hidden="true"><path d="M12 3a2 2 0 1 1 2 2c0 1.2-.8 1.6-2 2.2V9l9.5 7.5c.8.7.3 2-1 2h-17c-1.3 0-1.8-1.3-1-2L12 9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          SKINS
+        </button>
+        <button class="customTab" data-tab="outfits">
+          <svg viewBox="0 0 24 24" class="tabIcon" aria-hidden="true"><path d="M9 4L3.5 7.5 6 11l2-1v10h8V10l2 1 2.5-3.5L15 4a3 3 0 0 1-6 0z" fill="currentColor"/></svg>
+          OUTFITS
+        </button>
+        <button class="customTab" data-tab="gear">
+          <svg viewBox="0 0 24 24" class="tabIcon" aria-hidden="true"><path d="M7 8V7a5 5 0 0 1 10 0v1h1.5A2.5 2.5 0 0 1 21 10.5V19a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 19v-8.5A2.5 2.5 0 0 1 5.5 8z" fill="currentColor"/><rect x="8.5" y="13" width="7" height="5.5" rx="1.6" fill="rgba(20,30,60,.55)"/></svg>
+          GEAR
+        </button>
+        <button class="customTab" data-tab="emotes">
+          <svg viewBox="0 0 24 24" class="tabIcon" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 1v7M12 16v7M1 12h7M16 12h7" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg>
+          EMOTES
+        </button>
+      </div>
+
+      <div class="glassPanel gridPanel">
+        <div id="customGrid" class="itemGrid"></div>
+        <div id="customSoon" class="comingSoon hidden"></div>
+      </div>
+
+      <div class="screenBtnRow">
+        <button id="btnCloseCustom" class="chunkBtn blue">
+          <svg viewBox="0 0 24 24" class="chunkIcon" aria-hidden="true"><path d="M15.5 4L7.5 12l8 8" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          BACK
+        </button>
+        <button id="btnEquipCustom" class="chunkBtn green">
+          <svg viewBox="0 0 24 24" class="chunkIcon" aria-hidden="true"><path d="M4 12.5l5.5 5.5L20 6.5" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="equipCustomLabel">EQUIP</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= MAP SELECTION screen ================= -->
+<div id="mapSelect" class="screen hidden">
+  <div class="screenCol">
+    <div class="screenHero">
+      <img id="mapBanner" class="screenBanner" alt="Map Selection" draggable="false" />
+      <div id="mapCoins" class="coinPill screenCoins"></div>
+    </div>
+    <div class="screenBody">
+      <div class="glassPanel gridPanel">
+        <div id="mapGrid" class="mapGrid"></div>
+      </div>
+      <div class="glassPanel mapDetail">
+        <div id="mapDetailArt" class="mapDetailArt"></div>
+        <div class="mapDetailText">
+          <b id="mapDetailName">Sunny City</b>
+          <p id="mapDetailDesc"></p>
+        </div>
+      </div>
+      <div class="screenBtnRow">
+        <button id="btnCloseMap" class="chunkBtn grey">
+          <svg viewBox="0 0 24 24" class="chunkIcon" aria-hidden="true"><path d="M15.5 4L7.5 12l8 8" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          BACK
+        </button>
+        <button id="btnSelectMap" class="chunkBtn green">SELECT</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -144,7 +440,6 @@
     <button id="btnMenu" class="medBtn">Main Menu</button>
   </div>
 </div>
-
 
 <!-- Role spinner reveal (after PLAY / match start) -->
 <div id="roleSpin" class="hidden" role="status" aria-live="polite">
@@ -169,16 +464,6 @@
       <p class="howControls">Phone: joystick + drag to look + AIM / FIRE buttons.<br/>Computer: WASD move, mouse look, right-click aim, click shoot, Shift sprint, C crouch, Space jump.</p>
     </div>
     <button id="btnCloseHow" class="bigBtn">GOT IT</button>
-  </div>
-</div>
-
-<!-- Settings -->
-<div id="settings" class="hidden">
-  <div class="card">
-    <h2>Settings</h2>
-    <button id="btnSound" class="medBtn">Sound: ON</button>
-    <p class="settingsNote">Your coins, guns and record save automatically on this device.</p>
-    <button id="btnCloseSettings" class="bigBtn">DONE</button>
   </div>
 </div>
 
