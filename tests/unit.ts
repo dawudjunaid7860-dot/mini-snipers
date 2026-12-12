@@ -1,7 +1,9 @@
 declare const process: any;
 import { MODES, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from '../src/modes';
 import { collideCircle, raycastWorld, hasLOS, litAmount, groundHeightAt } from '../src/world';
-import { rangePoints, streakBonus, rangeTargetPose, RANGE_RADIUS } from '../src/range';
+import { rangePoints, streakBonus, rangeTargetPose, RANGE_RADIUS, rangeDropAmount, rayDiscHit } from '../src/range';
+import { aimDirection, pointAlong, scopedCameraPosition, scopedLookTarget } from '../src/aim';
+import { scoreHideSpot, scoredHideSpots, pickHideSpot } from '../src/hide';
 import { parseSettings, DEFAULT_SETTINGS, graphicsPreset, cycleControls } from '../src/settings';
 import { MAPS, mapById, unlockedMaps, randomMapId } from '../src/maps';
 import { GUNS, gunStats, gunRarity, SKINS, EMOTES, OUTFITS, GEAR, outfitById, gearById, tryBuy } from '../src/data';
@@ -158,5 +160,113 @@ ok('roof walker not pushed out', onRoof.x === 11 && onRoof.z === -28);
 const onGround = new THREE.Vector3(11, 0, -28);
 collideCircle(roofWorld, onGround, 0.42, 0);
 ok('ground walker pushed out of garage', onGround.x <= 6.5 || onGround.x >= 15.5 || onGround.z <= -31.5 || onGround.z >= -24.5);
+// scope accuracy: camera on the shot line, reticle center = impact.
+// Project points along the shot ray through a real PerspectiveCamera at
+// scoped FOVs; they must land at NDC (0,0) — the red center dot.
+for (const [yaw, pitch] of [[Math.PI, 0], [Math.PI, -0.04], [2.4, 0.18], [-0.7, -0.32], [0.3, 0.55]] as const) {
+  const eye = { x: 1.5, y: 1.55, z: 55.5 };
+  const dir = aimDirection(yaw, pitch);
+  ok('aim dir unit', Math.abs(Math.hypot(dir.x, dir.y, dir.z) - 1) < 1e-9);
+  for (const zoom of [2.4, 5]) {
+    const cam = new THREE.PerspectiveCamera(68 / zoom, 844 / 390, 0.1, 700);
+    const pos = scopedCameraPosition(eye, dir);
+    const tgt = scopedLookTarget(eye, dir);
+    cam.position.set(pos.x, pos.y, pos.z);
+    cam.lookAt(tgt.x, tgt.y, tgt.z);
+    cam.updateMatrixWorld();
+    for (const dist of [6, 40, 120]) {
+      const pt = pointAlong(eye, dir, dist);
+      const ndc = new THREE.Vector3(pt.x, pt.y, pt.z).project(cam);
+      ok(`scope center exact yaw=${yaw} pitch=${pitch} zoom=${zoom} d=${dist} ndc=(${ndc.x.toExponential(1)},${ndc.y.toExponential(1)})`,
+        Math.abs(ndc.x) < 1e-6 && Math.abs(ndc.y) < 1e-6);
+    }
+  }
+}
+// exact disc hits: center, edge, miss, angled
+{
+  const center = { x: 3, y: 1.65, z: 49.35 };
+  const eye = { x: 0, y: 1.55, z: 55.5 };
+  const toC = { x: center.x - eye.x, y: center.y - eye.y, z: center.z - eye.z };
+  const len = Math.hypot(toC.x, toC.y, toC.z);
+  const dirC = { x: toC.x / len, y: toC.y / len, z: toC.z / len };
+  const bull = rayDiscHit(eye, dirC, center);
+  ok('disc bullseye exact', !!bull && bull.centerDist < 1e-9 && Math.abs(bull.dist - len) < 1e-9);
+  const aimAt = (x: number, y: number) => {
+    const v = { x: x - eye.x, y: y - eye.y, z: center.z - eye.z };
+    const l = Math.hypot(v.x, v.y, v.z);
+    return rayDiscHit(eye, { x: v.x / l, y: v.y / l, z: v.z / l }, center);
+  };
+  const edge = aimAt(center.x + RANGE_RADIUS - 0.01, center.y);
+  ok('disc edge hit centerDist', !!edge && Math.abs(edge.centerDist - (RANGE_RADIUS - 0.01)) < 1e-9);
+  eq('disc miss right of dot', aimAt(center.x + RANGE_RADIUS + 0.05, center.y), null);
+  eq('disc miss left of dot', aimAt(center.x - RANGE_RADIUS - 0.05, center.y), null);
+  eq('disc no hit backwards', rayDiscHit(eye, { x: 0, y: 0, z: 1 }, center), null);
+}
+// range drop timing
+eq('drop amount start', rangeDropAmount(0), 0);
+eq('drop amount mid', rangeDropAmount(0.5), 0.5);
+eq('drop amount end', rangeDropAmount(1), 1);
+eq('drop amount after', rangeDropAmount(5), 1);
+ok('drop amount monotonic', rangeDropAmount(0.25) < rangeDropAmount(0.5) && rangeDropAmount(0.5) < rangeDropAmount(0.75));
+// ghost colliders: sinking range walls release movement, still block shots
+{
+  const gw: any = { bounds: 60, colliders: [{ minX: -8.5, maxX: 8.5, minZ: 48.65, maxZ: 49.15, h: 1.4, ghost: true }], streetlights: [] };
+  const gp = new THREE.Vector3(0, 0, 48.9);
+  collideCircle(gw, gp, 0.42);
+  ok('ghost collider does not block movement', gp.x === 0 && gp.z === 48.9);
+  const gd = raycastWorld(gw, new THREE.Vector3(0, 1.0, 55.5), new THREE.Vector3(0, 0, -1), 60);
+  ok('ghost collider still blocks shot d=' + gd.toFixed(2), Math.abs(gd - 6.35) < 0.01);
+  gw.colliders[0].h = 0;
+  const gd2 = raycastWorld(gw, new THREE.Vector3(0, 1.0, 55.5), new THREE.Vector3(0, 0, -1), 60);
+  ok('sunk wall no longer blocks shot', gd2 > 20);
+}
+// ---- AI hider spot scoring ----
+{
+  // Fake city: a dark alley between two buildings vs a lit open road.
+  const hw: any = {
+    bounds: 60,
+    colliders: [
+      { minX: 10, maxX: 17, minZ: -24, maxZ: -10, h: 12 },
+      { minX: 21, maxX: 28, minZ: -24, maxZ: -10, h: 12 },
+      { minX: -30, maxX: -22, minZ: 20, maxZ: 28, h: 12 },
+      { minX: 12.4, maxX: 14.2, minZ: -9.2, maxZ: -7.4, h: 1.3 }, // crate by alley mouth
+    ],
+    streetlights: [new THREE.Vector3(1.1, 4.45, 18), new THREE.Vector3(-18, 4.45, -5.3)],
+    seekerSpawn: new THREE.Vector3(0, 0, 55.5),
+    hideSpots: [
+      new THREE.Vector3(19, 0, -18),    // dark alley
+      new THREE.Vector3(0, 0, 18),      // lit road by a streetlight
+      new THREE.Vector3(3, 0, 15),      // open road
+      new THREE.Vector3(-19, 0, 24),    // beside a building, dark
+      new THREE.Vector3(19, 0, -30),    // behind the alley buildings
+      new THREE.Vector3(0, 0, 52),      // right by the seeker range
+    ],
+  };
+  const alley = scoreHideSpot(hw, hw.hideSpots[0]);
+  const litRoad = scoreHideSpot(hw, hw.hideSpots[1]);
+  const openRoad = scoreHideSpot(hw, hw.hideSpots[2]);
+  const byRange = scoreHideSpot(hw, hw.hideSpots[5]);
+  ok(`alley beats lit road (${alley.total.toFixed(1)} > ${litRoad.total.toFixed(1)})`, alley.total > litRoad.total + 15);
+  ok('alley beats open road', alley.total > openRoad.total + 15);
+  ok('alley has blocked sightlines', alley.blockedDirs >= 6);
+  ok('lit road is lit', litRoad.lit > 0.5 && alley.lit < 0.2);
+  ok('spot by seeker range scores low', byRange.total < alley.total - 15);
+  const ranked = scoredHideSpots(hw);
+  ok('ranking puts alley first', ranked[0].spot === hw.hideSpots[0]);
+  ok('ranking puts lit/range spots last', ranked[ranked.length - 1].total < ranked[0].total - 20);
+  // picks come from the top tier, spread out, and avoid the threat
+  let pickSeed = 987654;
+  const pickRng = () => { pickSeed = (pickSeed * 1103515245 + 12345) % 2147483648; return pickSeed / 2147483648; };
+  const taken: THREE.Vector3[] = [];
+  for (let i = 0; i < 4; i++) {
+    const pick = pickHideSpot(hw, { rng: pickRng, avoid: taken, from: new THREE.Vector3(14, 0, -14) });
+    ok('pick is a strong spot score=' + pick.total.toFixed(1), pick.total > litRoad.total);
+    taken.push(pick.spot.clone());
+  }
+  const fleePick = pickHideSpot(hw, { rng: pickRng, threat: new THREE.Vector3(19, 0, -18), exclude: hw.hideSpots[0] });
+  ok('relocate pick is away from threat', fleePick.spot.distanceTo(new THREE.Vector3(19, 0, -18)) >= 20);
+  ok('relocate pick excludes current spot', fleePick.spot.distanceTo(hw.hideSpots[0]) > 3);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if(fail) process.exit(1);
