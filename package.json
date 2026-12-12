@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "tsc tests/unit.ts --ignoreConfig --outDir /tmp/msbuild --module commonjs --target es2020 --esModuleInterop --skipLibCheck && NODE_PATH=$PWD/node_modules node /tmp/msbuild/tests/unit.js"
   },
   "dependencies": {
     "peerjs": "^1.5.5",
