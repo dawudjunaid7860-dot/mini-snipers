@@ -8,15 +8,25 @@ export interface Collider {
   minX: number; maxX: number; minZ: number; maxZ: number; h: number;
 }
 
+export interface Platform { minX: number; maxX: number; minZ: number; maxZ: number; topY: number; }
+export interface Ramp { minX: number; maxX: number; minZ: number; maxZ: number; axis: 'x' | 'z'; y0: number; y1: number; }
+export interface RoofAccess { base: THREE.Vector3; top: THREE.Vector3; spot: THREE.Vector3; }
+
 export interface World {
   group: THREE.Group;
   colliders: Collider[];
+  platforms: Platform[];      // walkable rooftops
+  ramps: Ramp[];              // walkable slopes up to rooftops
+  roofAccess: RoofAccess[];   // bot waypoints: ramp base -> roof -> hide spot
+  gravity: number;            // 1 = Earth (Moon Base is floaty)
   hideSpots: THREE.Vector3[];
   patrolPoints: THREE.Vector3[];
   seekerSpawn: THREE.Vector3;
   hiderSpawns: THREE.Vector3[];
   streetlights: THREE.Vector3[]; // lamp positions (for "lit" checks)
   setNight: (t: number) => void; // 0 = day, 1 = night
+  update: (time: number, dt: number) => void; // clouds, blinking antenna, crystals
+  setQuality: (level: 'low' | 'medium' | 'high') => void; // graphics tiers
   bounds: number;                // half-size of play area
   sun: THREE.DirectionalLight;   // for graphics settings (shadow size)
   dispose: () => void;           // remove everything from the scene
@@ -60,17 +70,40 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   const group = new THREE.Group();
   scene.add(group);
   const world: World = {
-    group, colliders: [], hideSpots: [], patrolPoints: [],
-    seekerSpawn: new THREE.Vector3(0, 0, 54),
-    hiderSpawns: [], streetlights: [], setNight: () => {}, bounds: BOUNDS,
+    group, colliders: [], platforms: [], ramps: [], roofAccess: [], gravity: def.gravity,
+    hideSpots: [], patrolPoints: [],
+    seekerSpawn: new THREE.Vector3(0, 0, 55.5),
+    hiderSpawns: [], streetlights: [], setNight: () => {}, update: () => {}, setQuality: () => {}, bounds: BOUNDS,
     sun: undefined as unknown as THREE.DirectionalLight,
     dispose: () => { scene.remove(group); },
   };
 
   // ---------- Ground ----------
+  // Procedural speckle texture so the ground has detail up close instead
+  // of one flat color (grass dots / sand grains / snow sparkle / moon dust).
+  const groundTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const g2 = c.getContext('2d')!;
+    g2.fillStyle = '#ffffff'; g2.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2600; i++) {
+      const v = 205 + Math.floor(Math.random() * 50);
+      g2.fillStyle = `rgb(${v - 25},${v},${v - 25})`;
+      g2.fillRect(Math.random() * 256, Math.random() * 256, 2.2, 2.2);
+    }
+    for (let i = 0; i < 260; i++) {
+      g2.fillStyle = 'rgba(120,120,120,0.35)';
+      g2.fillRect(Math.random() * 256, Math.random() * 256, 3.5, 1.6);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(46, 46);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  })();
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(BOUNDS * 2 + 60, BOUNDS * 2 + 60),
-    new THREE.MeshLambertMaterial({ color: def.ground }),
+    new THREE.MeshLambertMaterial({ color: def.ground, map: groundTex }),
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -205,7 +238,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     treeSpots.push(...extra.slice(0, def.extraTrees));
   }
   treeSpots.forEach(([x, z], i) => {
-    addProp(world, i % 2 ? 'tree-large' : 'tree-small', x, z, i * 1.3, (i % 2 ? 4.6 : 3.4) * def.treeScale, { collide: false });
+    addProp(world, i % 2 ? 'tree-large' : 'tree-small', x, z, i * 1.3, (i % 2 ? 4.6 : 3.4) * def.treeScale, { collide: false, tint: def.treeTint });
     world.colliders.push({ minX: x - 0.35, maxX: x + 0.35, minZ: z - 0.35, maxZ: z + 0.35, h: 3 });
   });
 
@@ -234,10 +267,220 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   mkHedge(-BOUNDS - 1, 0, 2, BOUNDS * 2 + 4);
   mkHedge(BOUNDS + 1, 0, 2, BOUNDS * 2 + 4);
 
-  // Seeker cage at south (fences around spawn, gate opens at night visually via lights)
-  addProp(world, 'fence', -3.4, 53.5, Math.PI / 2, 1.15, { targetW: 9, collide: false });
-  addProp(world, 'fence', 3.4, 53.5, Math.PI / 2, 1.15, { targetW: 9, collide: false });
-  addProp(world, 'fence', 0, 49.2, 0, 1.15, { targetW: 7, collide: false });
+  // Seeker cage is the target range at the south edge (built below).
+
+  // ---------- Rooftop garages (hide / snipe from the roof) ----------
+  // Four flat-roof garages with a walkable ramp, parapet cover and an AC
+  // unit to crouch behind. Platforms/ramps feed groundHeightAt(); bots
+  // use roofAccess waypoints (ramp base -> roof top -> hide spot).
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x9aa7ba, roughness: 0.8 });
+  const garageMat = new THREE.MeshStandardMaterial({ color: def.buildingTints[1] ?? 0xffe3c2, roughness: 0.75 });
+  const rampMat = new THREE.MeshStandardMaterial({ color: 0x7c8aa0, roughness: 0.85 });
+  const ROOF_H = 3.4;
+  const garages: { x: number; z: number; rampDir: 1 | -1 }[] = [
+    { x: 11, z: -28, rampDir: 1 }, { x: -11, z: 28, rampDir: -1 },
+    { x: 29, z: 10, rampDir: -1 }, { x: -29, z: -10, rampDir: 1 },
+  ];
+  for (const gr of garages) {
+    const W = 9, D = 7;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(W, ROOF_H, D), garageMat);
+    body.position.set(gr.x, ROOF_H / 2, gr.z);
+    body.castShadow = true; body.receiveShadow = true;
+    group.add(body);
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(W + 0.5, 0.22, D + 0.5), roofMat);
+    slab.position.set(gr.x, ROOF_H + 0.11, gr.z);
+    slab.castShadow = true; slab.receiveShadow = true;
+    group.add(slab);
+    // garage door + stripe so it reads as a building, not a block
+    const door = new THREE.Mesh(new THREE.BoxGeometry(4.6, 2.3, 0.12),
+      new THREE.MeshStandardMaterial({ color: 0x5d6b82, roughness: 0.6, metalness: 0.3 }));
+    door.position.set(gr.x, 1.15, gr.z + (D / 2 + 0.07) * -gr.rampDir);
+    group.add(door);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(W + 0.06, 0.4, D + 0.06),
+      new THREE.MeshStandardMaterial({ color: def.hedge, roughness: 0.7 }));
+    stripe.position.set(gr.x, ROOF_H - 0.45, gr.z);
+    group.add(stripe);
+    world.colliders.push({ minX: gr.x - W / 2, maxX: gr.x + W / 2, minZ: gr.z - D / 2, maxZ: gr.z + D / 2, h: ROOF_H + 0.22 });
+    world.platforms.push({ minX: gr.x - W / 2 - 0.2, maxX: gr.x + W / 2 + 0.2, minZ: gr.z - D / 2 - 0.2, maxZ: gr.z + D / 2 + 0.2, topY: ROOF_H + 0.22 });
+    // parapet on three sides (ramp side open in the middle)
+    const parapet = (x: number, z: number, w: number, d: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.55, d), roofMat);
+      m.position.set(x, ROOF_H + 0.45, z);
+      m.castShadow = true; m.receiveShadow = true;
+      group.add(m);
+      world.colliders.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, h: ROOF_H + 0.72 });
+    };
+    parapet(gr.x - W / 2, gr.z, 0.35, D);
+    parapet(gr.x + W / 2, gr.z, 0.35, D);
+    parapet(gr.x, gr.z - (D / 2) * gr.rampDir, W, 0.35);
+    parapet(gr.x - 3.1, gr.z + (D / 2) * gr.rampDir, 2.8, 0.35);
+    parapet(gr.x + 3.1, gr.z + (D / 2) * gr.rampDir, 2.8, 0.35);
+    // AC unit + crate cover on the roof
+    const ac = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.95, 1.3),
+      new THREE.MeshStandardMaterial({ color: 0xb9c4d4, roughness: 0.55, metalness: 0.35 }));
+    ac.position.set(gr.x - 2.6, ROOF_H + 0.7, gr.z - 1.6 * gr.rampDir);
+    ac.castShadow = true; ac.receiveShadow = true;
+    group.add(ac);
+    world.colliders.push({ minX: gr.x - 3.45, maxX: gr.x - 1.75, minZ: ac.position.z - 0.65, maxZ: ac.position.z + 0.65, h: ROOF_H + 1.18 });
+    addProp(world, 'crate-medium', gr.x + 2.7, gr.z + 1.4 * gr.rampDir, 0.3, 1.1, { collide: false, castShadow: false })
+      .position.y = ROOF_H + 0.22;
+    world.colliders.push({ minX: gr.x + 2.1, maxX: gr.x + 3.3, minZ: gr.z + 1.4 * gr.rampDir - 0.6, maxZ: gr.z + 1.4 * gr.rampDir + 0.6, h: ROOF_H + 1.1 });
+    // ramp: wedge from ground up to the roof edge (walkable slope)
+    const rampLen = 7.5, rampW = 3.2;
+    const rampShape = new THREE.Shape();
+    rampShape.moveTo(0, 0); rampShape.lineTo(rampLen, 0); rampShape.lineTo(rampLen, ROOF_H + 0.22); rampShape.closePath();
+    const rampGeo = new THREE.ExtrudeGeometry(rampShape, { depth: rampW, bevelEnabled: false });
+    const ramp = new THREE.Mesh(rampGeo, rampMat);
+    // local +X runs up the slope; rotate so it climbs toward the garage
+    ramp.rotation.y = gr.rampDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+    const edgeZ = gr.z + (D / 2) * gr.rampDir;
+    ramp.position.set(gr.x + rampW / 2, 0, edgeZ + rampLen * gr.rampDir);
+    if (gr.rampDir < 0) ramp.position.x = gr.x - rampW / 2;
+    ramp.castShadow = true; ramp.receiveShadow = true;
+    group.add(ramp);
+    const rampMinZ = Math.min(edgeZ, edgeZ + rampLen * gr.rampDir);
+    const rampMaxZ = Math.max(edgeZ, edgeZ + rampLen * gr.rampDir);
+    world.ramps.push({
+      minX: gr.x - rampW / 2, maxX: gr.x + rampW / 2, minZ: rampMinZ, maxZ: rampMaxZ,
+      axis: 'z', y0: gr.rampDir > 0 ? ROOF_H + 0.22 : 0, y1: gr.rampDir > 0 ? 0 : ROOF_H + 0.22,
+    });
+    // side rails on the ramp so it reads as a ramp, not a slide
+    for (const sx of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, rampLen + 0.6),
+        new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.5 }));
+      rail.position.set(gr.x + sx * (rampW / 2), (ROOF_H + 0.22) / 2 + 0.55, (rampMinZ + rampMaxZ) / 2);
+      rail.rotation.x = gr.rampDir * Math.atan2(ROOF_H + 0.22, rampLen);
+      group.add(rail);
+    }
+    const spot = new THREE.Vector3(gr.x + 1.6, ROOF_H + 0.22, gr.z - 1.8 * gr.rampDir);
+    world.roofAccess.push({
+      base: new THREE.Vector3(gr.x, 0, edgeZ + (rampLen + 1.2) * gr.rampDir),
+      top: new THREE.Vector3(gr.x, ROOF_H + 0.22, edgeZ - 1.2 * gr.rampDir),
+      spot,
+    });
+  }
+
+  // ---------- Seeker cage + target range backstop ----------
+  // While hiders hide, seekers shoot moving targets on this wall for
+  // bonus coins (src/range.ts). The solid backstop also blocks the
+  // seekers' view of the city during the hide phase — fair and fun.
+  const rangeWall = new THREE.Mesh(new THREE.BoxGeometry(17, 3.6, 0.5),
+    new THREE.MeshStandardMaterial({ color: 0x2b3a67, roughness: 0.8 }));
+  rangeWall.position.set(0, 1.8, 48.9);
+  rangeWall.castShadow = true; rangeWall.receiveShadow = true;
+  group.add(rangeWall);
+  world.colliders.push({ minX: -8.5, maxX: 8.5, minZ: 48.65, maxZ: 49.15, h: 3.6 });
+  const rangeSign = (() => {
+    const c = document.createElement('canvas'); c.width = 1024; c.height = 128;
+    const g2 = c.getContext('2d')!;
+    g2.fillStyle = '#16224d'; g2.fillRect(0, 0, 1024, 128);
+    g2.fillStyle = '#ffd23f';
+    g2.font = '900 74px Trebuchet MS, sans-serif';
+    g2.textAlign = 'center'; g2.textBaseline = 'middle';
+    g2.fillText('TARGET RANGE', 512, 66);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.12),
+      new THREE.MeshBasicMaterial({ map: tex }));
+    sign.position.set(0, 3.15, 49.17);
+    return sign;
+  })();
+  group.add(rangeSign);
+  for (const sx of [-1, 1]) {
+    const side = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.6, 10.5),
+      new THREE.MeshStandardMaterial({ color: 0x3a4a7a, roughness: 0.85 }));
+    side.position.set(sx * 8.5, 1.3, 54);
+    side.castShadow = true; side.receiveShadow = true;
+    group.add(side);
+    world.colliders.push({ minX: sx * 8.5 - 0.2, maxX: sx * 8.5 + 0.2, minZ: 48.75, maxZ: 59.25, h: 2.6 });
+  }
+  // range floor mat + lane stripes
+  const rangeFloor = new THREE.Mesh(new THREE.BoxGeometry(16.6, 0.06, 10.2),
+    new THREE.MeshLambertMaterial({ color: 0x35477d }));
+  rangeFloor.position.set(0, 0.03, 54);
+  rangeFloor.receiveShadow = true;
+  group.add(rangeFloor);
+  for (let i = 0; i < 5; i++) {
+    const lane = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.075, 9.6),
+      new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffd23f : 0xffffff }));
+    lane.position.set(-6 + i * 3, 0.04, 54);
+    group.add(lane);
+  }
+
+  // ---------- Map extras (snow / beach / moon character) ----------
+  const highFx = new THREE.Group();   // hidden on Low graphics
+  group.add(highFx);
+  if (def.id === 'snow') {
+    const moundMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    [[-20, -30], [24, 30], [-34, 8], [34, -8], [8, 34], [-8, -34], [46, 46], [-46, -46]].forEach(([x, z]) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(2.6, 14, 10), moundMat);
+      m.scale.y = 0.32;
+      m.position.set(x, 0, z);
+      m.receiveShadow = true;
+      group.add(m);
+    });
+    const iceMat = new THREE.MeshStandardMaterial({ color: 0xbfe6ff, roughness: 0.15, metalness: 0.1 });
+    [[0, -18], [18, 0], [-18, 18]].forEach(([x, z]) => {
+      const ice = new THREE.Mesh(new THREE.CircleGeometry(5.5, 22), iceMat);
+      ice.rotation.x = -Math.PI / 2;
+      ice.position.set(x, 0.03, z);
+      ice.receiveShadow = true;
+      group.add(ice);
+    });
+  } else if (def.id === 'beach') {
+    // sea strip along the north edge + umbrellas
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(180, 26),
+      new THREE.MeshStandardMaterial({ color: 0x1493d8, roughness: 0.25, metalness: 0.1 }));
+    sea.rotation.x = -Math.PI / 2;
+    sea.position.set(0, 0.02, -74);
+    group.add(sea);
+    const umbCols = [0xff5964, 0xffd23f, 0x22d3ee, 0xff8fd8];
+    [[-24, -30], [24, 30], [-34, 20], [34, -20]].forEach(([x, z], i) => {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.6, 8),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }));
+      pole.position.set(x, 1.3, z);
+      group.add(pole);
+      const top = new THREE.Mesh(new THREE.ConeGeometry(2.1, 0.8, 10),
+        new THREE.MeshStandardMaterial({ color: umbCols[i % 4], roughness: 0.7 }));
+      top.position.set(x, 2.75, z);
+      top.castShadow = true;
+      group.add(top);
+      world.colliders.push({ minX: x - 0.25, maxX: x + 0.25, minZ: z - 0.25, maxZ: z + 0.25, h: 2.6 });
+    });
+  } else if (def.id === 'space') {
+    const craterMat = new THREE.MeshLambertMaterial({ color: 0x5d5f7d });
+    [[-22, -26], [26, 24], [-30, 30], [12, -34]].forEach(([x, z]) => {
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(3.2, 0.55, 8, 22), craterMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(x, 0.1, z);
+      rim.receiveShadow = true;
+      group.add(rim);
+      const pit = new THREE.Mesh(new THREE.CircleGeometry(3.1, 22),
+        new THREE.MeshLambertMaterial({ color: 0x43455e }));
+      pit.rotation.x = -Math.PI / 2;
+      pit.position.set(x, 0.025, z);
+      group.add(pit);
+    });
+  }
+  // glowing crystals (moon) / flowers (others) — small color pops
+  const crystalMat = new THREE.MeshStandardMaterial({
+    color: def.id === 'space' ? 0x22d3ee : 0xff8fd8,
+    emissive: def.id === 'space' ? 0x0e7a96 : 0x662244,
+    roughness: 0.25, metalness: 0.1,
+  });
+  const crystals: THREE.Mesh[] = [];
+  if (def.id === 'space') {
+    [[-16, -12], [16, 12], [-40, 24], [40, -24], [24, -40], [-24, 40]].forEach(([x, z]) => {
+      for (let i = 0; i < 3; i++) {
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.32 - i * 0.07, 1.5 - i * 0.32, 6), crystalMat);
+        c.position.set(x + (i - 1) * 0.5, (1.5 - i * 0.32) / 2, z + (i % 2) * 0.4);
+        c.rotation.z = (i - 1) * 0.22;
+        group.add(c);
+        crystals.push(c);
+      }
+      world.colliders.push({ minX: x - 0.7, maxX: x + 0.7, minZ: z - 0.7, maxZ: z + 0.7, h: 1.5 });
+    });
+  }
 
   // ---------- Streetlights ----------
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff2b0 });
@@ -272,6 +515,141 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     lampLights.push(pl);
     world.streetlights.push(new THREE.Vector3(lx, 4.45, lz));
   }
+
+  // ---------- Graphics dressing (glow, clouds, windows, headlights) ----------
+  const glowTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g2 = c.getContext('2d')!;
+    const grad = g2.createRadialGradient(64, 64, 2, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(255,244,200,1)');
+    grad.addColorStop(0.35, 'rgba(255,205,110,0.55)');
+    grad.addColorStop(1, 'rgba(255,180,80,0)');
+    g2.fillStyle = grad; g2.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+  })();
+  const lampGlows: THREE.Sprite[] = [];
+  for (const l of world.streetlights) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex, transparent: true, opacity: 0, depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }));
+    sp.position.copy(l);
+    sp.scale.setScalar(4.6);
+    highFx.add(sp);
+    lampGlows.push(sp);
+  }
+  // Lit windows at night: one InstancedMesh of warm window planes on the
+  // building faces that look onto streets. Fades in with the night.
+  const windowMat = new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0 });
+  {
+    const spots: { x: number; y: number; z: number; ry: number }[] = [];
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (const [bx, bz, , bh, kind, hs] of blocks) {
+      const top = bh * hs * def.towerScale;
+      const rows = Math.max(2, Math.floor(top / 3.2));
+      for (let r = 0; r < rows; r++) {
+        for (let col = -1; col <= 1; col++) {
+          if (rnd() < 0.42) continue;
+          const y = 2.2 + r * 3.1;
+          if (y > top - 1) continue;
+          const face = rnd() < 0.5 ? 1 : -1;
+          if (kind === 'house') {
+            spots.push({ x: bx + col * 2.4, y, z: bz + face * 4.15, ry: face > 0 ? 0 : Math.PI });
+          } else {
+            spots.push({ x: bx + col * 2.6, y, z: bz + face * 5.05, ry: face > 0 ? 0 : Math.PI });
+          }
+        }
+      }
+    }
+    const inst = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.85, 1.15), windowMat, spots.length);
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    spots.forEach((s, i) => {
+      e.set(0, s.ry, 0); q.setFromEuler(e);
+      m4.compose(new THREE.Vector3(s.x, s.y, s.z), q, new THREE.Vector3(1, 1, 1));
+      inst.setMatrixAt(i, m4);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    highFx.add(inst);
+  }
+  // Car headlights at night (glow sprites at each car's nose)
+  const carGlows: THREE.Sprite[] = [];
+  for (const [, x, z, r] of cars) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex, color: 0xfff6d8, transparent: true, opacity: 0, depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }));
+    sp.position.set(x + Math.sin(r) * 2.1, 0.65, z + Math.cos(r) * 2.1);
+    sp.scale.set(2.6, 1.5, 1);
+    highFx.add(sp);
+    carGlows.push(sp);
+  }
+  // Drifting cartoon clouds (day) — soft sprite puffs
+  const cloudTex = (() => {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+    const g2 = c.getContext('2d')!;
+    for (const [x, y, r] of [[70, 82, 42], [128, 62, 54], [186, 82, 44], [104, 88, 40], [156, 88, 42]] as const) {
+      const grad = g2.createRadialGradient(x, y, 4, x, y, r);
+      grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+      grad.addColorStop(0.7, 'rgba(255,255,255,0.55)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      g2.fillStyle = grad;
+      g2.beginPath(); g2.arc(x, y, r, 0, Math.PI * 2); g2.fill();
+    }
+    return new THREE.CanvasTexture(c);
+  })();
+  const clouds: THREE.Sprite[] = [];
+  for (let i = 0; i < 13; i++) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: cloudTex, transparent: true, opacity: 0.85, depthWrite: false,
+    }));
+    const a = (i / 13) * Math.PI * 2;
+    sp.position.set(Math.cos(a) * (95 + (i % 4) * 22), 52 + (i % 5) * 7, Math.sin(a) * (95 + (i % 4) * 22));
+    sp.scale.set(46 + (i % 3) * 14, 17 + (i % 3) * 5, 1);
+    highFx.add(sp);
+    clouds.push(sp);
+  }
+  // Blinking red antenna on a corner tower + Earth in the moon sky
+  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.12, 7, 6),
+    new THREE.MeshStandardMaterial({ color: 0x555c6e, roughness: 0.6, metalness: 0.5 }));
+  antenna.position.set(-50, 15 * 2.2 * def.towerScale + 3.2, -50);
+  group.add(antenna);
+  const antennaLight = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0xff3355, transparent: true, opacity: 0.9 }));
+  antennaLight.position.set(-50, 15 * 2.2 * def.towerScale + 6.8, -50);
+  group.add(antennaLight);
+  let earth: THREE.Mesh | null = null;
+  if (def.id === 'space') {
+    earth = new THREE.Mesh(new THREE.SphereGeometry(11, 24, 18),
+      new THREE.MeshBasicMaterial({ color: 0x3f8fe8 }));
+    earth.position.set(85, 78, -150);
+    group.add(earth);
+    const land = new THREE.Mesh(new THREE.SphereGeometry(11.15, 18, 12, 0.6, 1.5, 0.7, 1.1),
+      new THREE.MeshBasicMaterial({ color: 0x3ddc84 }));
+    land.position.copy(earth.position);
+    group.add(land);
+  }
+  let quality: 'low' | 'medium' | 'high' = 'high';
+  world.setQuality = (level) => {
+    quality = level;
+    highFx.visible = level !== 'low';
+    clouds.forEach(c => (c.visible = level === 'high'));
+  };
+  world.update = (time, dt) => {
+    for (const c of clouds) {
+      c.position.x += dt * 1.1;
+      if (c.position.x > 190) c.position.x = -190;
+    }
+    (antennaLight.material as THREE.MeshBasicMaterial).opacity =
+      0.25 + 0.75 * Math.max(0, Math.sin(time * 2.4));
+    if (crystals.length) {
+      const pulse = 0.75 + 0.45 * Math.sin(time * 2.1);
+      crystalMat.emissiveIntensity = pulse;
+    }
+    void quality;
+  };
 
   // ---------- Sky, sun, moon, stars ----------
   // Gradient sky dome: vivid blue day -> orange/purple sunset -> deep
@@ -371,6 +749,10 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     amb.intensity = 0.22 + dayAmt * 0.08;
     const lampAmt = THREE.MathUtils.smoothstep(t, 0.45, 0.85);
     lampLights.forEach(l => (l.intensity = lampAmt * 78));
+    lampGlows.forEach(sp => ((sp.material as THREE.SpriteMaterial).opacity = lampAmt * 0.75));
+    carGlows.forEach(sp => ((sp.material as THREE.SpriteMaterial).opacity = lampAmt * 0.55));
+    windowMat.opacity = lampAmt * 0.92;
+    clouds.forEach(sp => ((sp.material as THREE.SpriteMaterial).opacity = 0.85 * (1 - t * 0.82)));
     lampMeshes.forEach(m => ((m.material as THREE.MeshBasicMaterial).color.setHex(0xfff2b0).multiplyScalar(0.35 + lampAmt * 1.4)));
     coneMeshes.forEach(m => ((m.material as THREE.MeshBasicMaterial).opacity = lampAmt * 0.17));
     (moon.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.smoothstep(t, 0.6, 1);
@@ -406,6 +788,8 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     [-10.6, -9], [10.6, 9], [45.6, -12], [-45.6, 12],
   );
   world.hideSpots = hs.map(([x, z]) => new THREE.Vector3(x, 0, z));
+  // Rooftop hide spots (bots navigate via roofAccess waypoints)
+  for (const ra of world.roofAccess) world.hideSpots.push(ra.spot.clone());
   world.patrolPoints = [];
   for (const x of [-36, 0, 36]) for (const z of [-36, 0, 36]) {
     world.patrolPoints.push(new THREE.Vector3(x, 0, z));
@@ -422,9 +806,31 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   return world;
 }
 
-/** Push a circle (actor) out of all colliders + clamp to bounds. */
-export function collideCircle(world: World, pos: THREE.Vector3, radius: number) {
+/** Walkable ground height at x/z: rooftops and ramps included. */
+export function groundHeightAt(world: World, x: number, z: number): number {
+  let y = 0;
+  for (const p of world.platforms) {
+    if (x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ) y = Math.max(y, p.topY);
+  }
+  for (const r of world.ramps) {
+    if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
+      const f = r.axis === 'z'
+        ? (z - r.minZ) / Math.max(0.001, r.maxZ - r.minZ)
+        : (x - r.minX) / Math.max(0.001, r.maxX - r.minX);
+      y = Math.max(y, r.y0 + (r.y1 - r.y0) * f);
+    }
+  }
+  return y;
+}
+
+/**
+ * Push a circle (actor) out of all colliders + clamp to bounds.
+ * feetY makes it height-aware: an actor standing on a roof is not pushed
+ * out by the building under them, but parapets still block.
+ */
+export function collideCircle(world: World, pos: THREE.Vector3, radius: number, feetY = 0) {
   for (const c of world.colliders) {
+    if (feetY >= c.h - 0.35) continue;
     const nx = Math.max(c.minX, Math.min(pos.x, c.maxX));
     const nz = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
     const dx = pos.x - nx, dz = pos.z - nz;

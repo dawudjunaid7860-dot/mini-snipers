@@ -6,10 +6,14 @@ import shopBanner from './art-shop-banner.jpg';
 import lobbyBanner from './art-lobby-banner.jpg';
 import * as THREE from 'three';
 import { loadAllModels, cloneModel, modelBBox } from './assets';
-import { buildWorld, collideCircle, raycastWorld, hasLOS, litAmount, World } from './world';
+import { buildWorld, collideCircle, raycastWorld, hasLOS, litAmount, groundHeightAt, World } from './world';
+import { buildSniper } from './guns';
+import { buildOutfit, buildGear } from './gear';
+import { RANGE_TARGETS, RANGE_RADIUS, rangePoints, streakBonus, rangeTargetPose } from './range';
 import {
   GUNS, GunDef, loadSave, storeSave, gunById, SaveData,
   gunStats, gunRarity, SKINS, EMOTES, SkinDef, skinById, emoteById, tryBuy,
+  OUTFITS, GEAR, outfitById, gearById,
 } from './data';
 import {
   Settings, DEFAULT_SETTINGS, loadSettings, storeSettings,
@@ -24,109 +28,296 @@ const $ = (id: string) => document.getElementById(id)!;
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 // ============================== Save / audio ==============================
+// Full generated sound design (Dawud: "Can you add sounds too").
+// Everything is synthesized Web Audio — no audio files. Chain:
+// SFX -> compressor -> out, with a generated-impulse reverb send for
+// gunshot echo. MUSIC slider drives menu + night loops; SOUND slider
+// drives every effect + ambience. Other players' shots are spatial:
+// volume by distance, stereo pan by direction.
 const save: SaveData = loadSave();
 const settings: Settings = loadSettings();
 let audioCtx: AudioContext | null = null;
 let sfxGain: GainNode | null = null;
 let musicGain: GainNode | null = null;
+let nightMusicGain: GainNode | null = null;
+let reverbSend: GainNode | null = null;
+let noiseBuf: AudioBuffer | null = null;
 function ensureAudio(): AudioContext | null {
   try {
     if (!audioCtx) {
       audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const comp = audioCtx.createDynamicsCompressor();
+      comp.threshold.value = -16; comp.ratio.value = 8;
+      comp.connect(audioCtx.destination);
       sfxGain = audioCtx.createGain();
       sfxGain.gain.value = settings.sound;
-      sfxGain.connect(audioCtx.destination);
+      sfxGain.connect(comp);
       musicGain = audioCtx.createGain();
       musicGain.gain.value = settings.music * 0.5;
-      musicGain.connect(audioCtx.destination);
+      musicGain.connect(comp);
+      nightMusicGain = audioCtx.createGain();
+      nightMusicGain.gain.value = 0;
+      nightMusicGain.connect(comp);
+      // generated impulse reverb (decaying noise) for shot echo
+      const rate = audioCtx.sampleRate;
+      const impulse = audioCtx.createBuffer(2, rate * 1.4, rate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = impulse.getChannelData(ch);
+        for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2.6);
+      }
+      const verb = audioCtx.createConvolver();
+      verb.buffer = impulse;
+      const verbOut = audioCtx.createGain();
+      verbOut.gain.value = 0.5;
+      verb.connect(verbOut).connect(sfxGain);
+      reverbSend = audioCtx.createGain();
+      reverbSend.gain.value = 1;
+      reverbSend.connect(verb);
+      noiseBuf = audioCtx.createBuffer(1, rate * 2, rate);
+      const nd = noiseBuf.getChannelData(0);
+      for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
     }
     if (audioCtx.state === 'suspended') void audioCtx.resume();
     return audioCtx;
   } catch { return null; }
 }
-function beep(freq: number, dur: number, type: OscillatorType, vol: number, slide = 0) {
+interface ToneOpts { slide?: number; delay?: number; pan?: number; verb?: number; }
+function beep(freq: number, dur: number, type: OscillatorType, vol: number, opts: ToneOpts = {}) {
   if (settings.sound <= 0) return;
   try {
     if (!ensureAudio() || !audioCtx || !sfxGain) return;
-    const t = audioCtx.currentTime;
+    const t = audioCtx.currentTime + (opts.delay || 0);
     const o = audioCtx.createOscillator(), g = audioCtx.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t);
-    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
+    if (opts.slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + opts.slide), t + dur);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g).connect(sfxGain);
-    o.start(t); o.stop(t + dur);
+    let out: AudioNode = g;
+    if (opts.pan && audioCtx.createStereoPanner) {
+      const p = audioCtx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, opts.pan));
+      g.connect(p); out = p;
+    }
+    o.connect(g);
+    out.connect(sfxGain);
+    if (opts.verb && reverbSend) {
+      const send = audioCtx.createGain(); send.gain.value = opts.verb;
+      out.connect(send).connect(reverbSend);
+    }
+    o.start(t); o.stop(t + dur + 0.02);
   } catch { /* no audio */ }
 }
-function noiseBurst(dur: number, vol: number, freq: number) {
+interface NoiseOpts { delay?: number; pan?: number; verb?: number; type?: BiquadFilterType; q?: number; sweepTo?: number; }
+function noiseBurst(dur: number, vol: number, freq: number, opts: NoiseOpts = {}) {
   if (settings.sound <= 0) return;
   try {
-    if (!ensureAudio() || !audioCtx || !sfxGain) return;
-    const n = Math.floor(audioCtx.sampleRate * dur);
-    const buf = audioCtx.createBuffer(1, n, audioCtx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
-    const src = audioCtx.createBufferSource(); src.buffer = buf;
-    const f = audioCtx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
-    const g = audioCtx.createGain(); g.gain.value = vol;
-    src.connect(f).connect(g).connect(sfxGain);
-    src.start();
+    if (!ensureAudio() || !audioCtx || !sfxGain || !noiseBuf) return;
+    const t = audioCtx.currentTime + (opts.delay || 0);
+    const src = audioCtx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    src.playbackRate.value = 0.9 + Math.random() * 0.2;
+    const f = audioCtx.createBiquadFilter();
+    f.type = opts.type || 'lowpass'; f.frequency.setValueAtTime(freq, t);
+    if (opts.q) f.Q.value = opts.q;
+    if (opts.sweepTo) f.frequency.exponentialRampToValueAtTime(Math.max(40, opts.sweepTo), t + dur);
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    let out: AudioNode = g;
+    if (opts.pan && audioCtx.createStereoPanner) {
+      const p = audioCtx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, opts.pan));
+      g.connect(p); out = p;
+    }
+    src.connect(f).connect(g);
+    out.connect(sfxGain);
+    if (opts.verb && reverbSend) {
+      const send = audioCtx.createGain(); send.gain.value = opts.verb;
+      out.connect(send).connect(reverbSend);
+    }
+    src.start(t, Math.random() * 1.5); src.stop(t + dur + 0.02);
   } catch { /* no audio */ }
 }
 const sfx = {
-  shoot: () => { noiseBurst(0.22, 0.5, 900); beep(140, 0.18, 'triangle', 0.35, -90); },
-  farShoot: () => { noiseBurst(0.18, 0.16, 600); },
-  hit: () => beep(1250, 0.07, 'square', 0.14),
-  kill: () => { beep(880, 0.1, 'square', 0.16); setTimeout(() => beep(1320, 0.14, 'square', 0.16), 80); },
-  hurt: () => beep(220, 0.15, 'sawtooth', 0.2, -80),
-  reload: () => { beep(500, 0.05, 'square', 0.1); setTimeout(() => beep(760, 0.05, 'square', 0.1), 130); },
-  coin: () => { beep(990, 0.09, 'sine', 0.2); setTimeout(() => beep(1480, 0.16, 'sine', 0.2), 90); },
-  night: () => { beep(392, 0.5, 'sine', 0.22); setTimeout(() => beep(311, 0.7, 'sine', 0.22), 350); },
-  win: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => beep(f, 0.28, 'triangle', 0.24), i * 140)),
-  lose: () => [392, 330, 262].forEach((f, i) => setTimeout(() => beep(f, 0.32, 'triangle', 0.22), i * 190)),
-  click: () => beep(700, 0.05, 'sine', 0.12),
-  tick: () => beep(1050, 0.035, 'square', 0.07),
-  lock: () => { beep(660, 0.1, 'square', 0.16); setTimeout(() => beep(990, 0.16, 'square', 0.16), 90); },
-  infect: () => { beep(300, 0.35, 'sawtooth', 0.2, 500); setTimeout(() => beep(150, 0.3, 'sawtooth', 0.16, -60), 160); },
+  // Big sniper crack: snap + body thump + long echo tail. Scoped is
+  // tighter/brighter, unscoped booms more.
+  shoot: (scoped = false) => {
+    noiseBurst(0.09, 0.65, scoped ? 5200 : 3600, { type: 'highpass', verb: 0.5 });
+    noiseBurst(0.34, 0.6, scoped ? 1100 : 800, { verb: 0.85, sweepTo: 180 });
+    beep(scoped ? 170 : 130, 0.26, 'triangle', 0.42, { slide: -95, verb: 0.5 });
+  },
+  // Someone else's shot: distance volume + stereo direction + echo.
+  farShoot: (dist: number, pan: number) => {
+    const v = Math.max(0.03, 0.5 * Math.exp(-dist / 34));
+    noiseBurst(0.3, v, dist > 42 ? 620 : 1500, { pan, verb: 1.1, sweepTo: 160 });
+    beep(120, 0.22, 'triangle', v * 0.7, { slide: -60, pan, verb: 0.8 });
+  },
+  reload: () => { // bolt-action: lift, pull, push, lock
+    noiseBurst(0.05, 0.16, 2600, { type: 'bandpass', q: 2 });
+    noiseBurst(0.07, 0.2, 1500, { type: 'bandpass', q: 2, delay: 0.14, sweepTo: 700 });
+    noiseBurst(0.06, 0.22, 1900, { type: 'bandpass', q: 2, delay: 0.34, sweepTo: 900 });
+    beep(840, 0.05, 'square', 0.1, { delay: 0.46 });
+  },
+  dryClick: () => { noiseBurst(0.04, 0.14, 3200, { type: 'bandpass', q: 3 }); beep(1500, 0.035, 'square', 0.06); },
+  hit: () => { beep(1560, 0.07, 'sine', 0.18); beep(2340, 0.05, 'sine', 0.1, { delay: 0.02 }); },
+  kill: () => { beep(880, 0.1, 'square', 0.16); beep(1320, 0.16, 'square', 0.18, { delay: 0.08 }); beep(1760, 0.2, 'sine', 0.12, { delay: 0.16 }); },
+  hurt: () => { beep(190, 0.18, 'sawtooth', 0.24, { slide: -80 }); noiseBurst(0.14, 0.2, 500); },
+  coin: () => { beep(990, 0.09, 'sine', 0.2); beep(1480, 0.18, 'sine', 0.2, { delay: 0.09 }); },
+  buy: () => { // cha-ching
+    beep(1320, 0.08, 'square', 0.12); beep(1760, 0.1, 'square', 0.12, { delay: 0.07 });
+    beep(2340, 0.22, 'sine', 0.16, { delay: 0.14 });
+    noiseBurst(0.16, 0.08, 6000, { type: 'highpass', delay: 0.12 });
+  },
+  equip: () => { noiseBurst(0.06, 0.14, 2000, { type: 'bandpass', q: 2 }); beep(660, 0.08, 'triangle', 0.16, { delay: 0.05 }); beep(990, 0.1, 'triangle', 0.14, { delay: 0.12 }); },
+  error: () => { beep(220, 0.14, 'square', 0.14); beep(185, 0.18, 'square', 0.14, { delay: 0.13 }); },
+  click: () => { beep(720, 0.045, 'sine', 0.11); noiseBurst(0.03, 0.05, 3000, { type: 'bandpass', q: 2 }); },
+  tick: (pitch = 1) => beep(1050 * pitch, 0.035, 'square', 0.07),
+  lock: () => { beep(660, 0.1, 'square', 0.16); beep(990, 0.18, 'square', 0.16, { delay: 0.09 }); },
+  reveal: (role: string) => {
+    if (role === 'seeker') { beep(196, 0.4, 'sawtooth', 0.2, { verb: 0.6 }); beep(147, 0.55, 'sawtooth', 0.2, { delay: 0.16, verb: 0.7 }); }
+    else { beep(523, 0.22, 'triangle', 0.22, { verb: 0.4 }); beep(784, 0.34, 'triangle', 0.22, { delay: 0.14, verb: 0.5 }); }
+  },
+  scopeIn: () => noiseBurst(0.22, 0.13, 500, { type: 'bandpass', q: 1.6, sweepTo: 3400 }),
+  scopeOut: () => noiseBurst(0.2, 0.11, 3200, { type: 'bandpass', q: 1.6, sweepTo: 500 }),
+  jump: () => noiseBurst(0.12, 0.07, 700, { sweepTo: 1400 }),
+  land: () => { noiseBurst(0.13, 0.2, 420); beep(95, 0.12, 'sine', 0.18, { slide: -35 }); },
+  footstep: (vol = 0.07, pan = 0) => noiseBurst(0.07, vol, 900 + Math.random() * 500, { type: 'bandpass', q: 1.1, pan }),
+  rangeHit: (points: number, streak: number) => {
+    const base = points >= 8 ? 1760 : points >= 5 ? 1320 : 990;
+    beep(base, 0.12, 'sine', 0.2);
+    beep(base * 1.5, 0.16, 'sine', 0.16, { delay: 0.06 });
+    if (streak > 0 && streak % 3 === 0) {
+      [1046, 1318, 1568].forEach((f, i) => beep(f, 0.16, 'triangle', 0.18, { delay: 0.12 + i * 0.08 }));
+    }
+  },
+  hideStart: () => { beep(392, 0.2, 'triangle', 0.2); beep(523, 0.26, 'triangle', 0.2, { delay: 0.13 }); beep(659, 0.32, 'triangle', 0.18, { delay: 0.26 }); },
+  sunsetWarn: () => { beep(740, 0.16, 'square', 0.13); beep(740, 0.16, 'square', 0.13, { delay: 0.24 }); },
+  night: () => { // hunt-start sting + low alarm swell
+    beep(392, 0.55, 'sine', 0.24, { verb: 0.8 });
+    beep(311, 0.8, 'sine', 0.24, { delay: 0.35, verb: 0.9 });
+    beep(98, 1.1, 'sawtooth', 0.14, { delay: 0.1, slide: 40, verb: 0.7 });
+    noiseBurst(0.9, 0.06, 600, { type: 'bandpass', q: 2, sweepTo: 1800, verb: 0.8 });
+  },
+  win: () => [523, 659, 784, 1046, 1318].forEach((f, i) => beep(f, 0.34, 'triangle', 0.24, { delay: i * 0.14, verb: 0.4 })),
+  lose: () => [392, 330, 262, 196].forEach((f, i) => beep(f, 0.38, 'triangle', 0.22, { delay: i * 0.19, verb: 0.4 })),
+  payout: (n: number) => { for (let i = 0; i < Math.min(14, 4 + n); i++) beep(1180 + i * 70, 0.07, 'sine', 0.11, { delay: i * 0.07 }); },
+  infect: () => { beep(300, 0.35, 'sawtooth', 0.2, { slide: 500, verb: 0.5 }); beep(150, 0.32, 'sawtooth', 0.16, { delay: 0.16, slide: -60, verb: 0.5 }); },
 };
 
-
-// Generated menu music: soft chord pad + pentatonic plucks, looped with
-// Web Audio (no audio files). Starts on the first user tap (autoplay rules).
+// ---- Music: menu loop (chord pad + melody + bass + hats) and a tense
+// night-hunt pulse that crossfades in as night falls. Generated only.
 let musicTimer: any = null;
 let musicStep = 0;
 const CHORDS = [[262, 330, 392], [220, 262, 330], [175, 220, 262], [196, 247, 294]]; // C Am F G
+const BASS = [131, 110, 87, 98];
 const MELODY = [523, 587, 659, 784, 659, 587, 523, 440, 523, 659, 587, 523, 440, 392, 440, 523];
-function musicNote(freq: number, dur: number, vol: number, type: OscillatorType) {
-  if (!audioCtx || !musicGain) return;
+function musicNote(freq: number, dur: number, vol: number, type: OscillatorType, dest: GainNode | null) {
+  if (!audioCtx || !dest) return;
   const t = audioCtx.currentTime;
   const o = audioCtx.createOscillator(), g = audioCtx.createGain();
   o.type = type; o.frequency.value = freq;
   g.gain.setValueAtTime(0, t);
   g.gain.linearRampToValueAtTime(vol, t + 0.04);
   g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  o.connect(g).connect(musicGain);
+  o.connect(g).connect(dest);
   o.start(t); o.stop(t + dur);
+}
+function musicHat(vol: number, dest: GainNode | null) {
+  if (!audioCtx || !noiseBuf || !dest) return;
+  const t = audioCtx.currentTime;
+  const src = audioCtx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+  const f = audioCtx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 7000;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  src.connect(f).connect(g).connect(dest);
+  src.start(t, Math.random()); src.stop(t + 0.07);
 }
 function startMusic() {
   if (musicTimer || !ensureAudio()) return;
   const tick = () => {
     if (settings.music > 0) {
       const bar = Math.floor(musicStep / 4) % CHORDS.length;
-      if (musicStep % 4 === 0) for (const f of CHORDS[bar]) musicNote(f, 2.6, 0.05, 'triangle');
-      musicNote(MELODY[musicStep % MELODY.length], 0.55, 0.07, 'sine');
+      if (musicStep % 4 === 0) {
+        for (const f of CHORDS[bar]) musicNote(f, 2.6, 0.05, 'triangle', musicGain);
+        musicNote(BASS[bar], 1.8, 0.09, 'sine', musicGain);
+      }
+      if (musicStep % 2 === 0) musicNote(MELODY[musicStep % MELODY.length], 0.55, 0.07, 'sine', musicGain);
+      if (musicStep % 2 === 1) musicHat(0.025, musicGain);
+      // night hunt pulse: low minor throb + sparse high pluck
+      if (musicStep % 4 === 0) musicNote(73, 1.6, 0.16, 'sine', nightMusicGain);
+      if (musicStep % 4 === 2) musicNote(110, 0.9, 0.1, 'triangle', nightMusicGain);
+      if (musicStep % 8 === 6) musicNote(587, 0.7, 0.045, 'sine', nightMusicGain);
+      if (musicStep % 2 === 0) musicHat(0.012, nightMusicGain);
     }
     musicStep++;
     musicTimer = setTimeout(tick, 460);
   };
   tick();
 }
-addEventListener('pointerdown', () => { ensureAudio(); startMusic(); }, { passive: true });
+
+// ---- Ambience: day birds + city air, night crickets + wind, lamp hum.
+// Gains crossfade with nightT every frame (cheap: a few nodes total).
+let ambDayGain: GainNode | null = null;
+let ambNightGain: GainNode | null = null;
+let lampHumGain: GainNode | null = null;
+let ambStarted = false;
+function startAmbience() {
+  if (ambStarted || !ensureAudio() || !audioCtx || !sfxGain || !noiseBuf) return;
+  ambStarted = true;
+  const mkLoop = (freq: number, type: BiquadFilterType, q: number) => {
+    const src = audioCtx!.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    const f = audioCtx!.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+    const g = audioCtx!.createGain(); g.gain.value = 0;
+    src.connect(f).connect(g).connect(sfxGain!);
+    src.start();
+    return g;
+  };
+  ambDayGain = mkLoop(900, 'lowpass', 0.4);       // soft city air
+  ambNightGain = mkLoop(420, 'bandpass', 0.7);    // wind
+  const hum = audioCtx.createOscillator();
+  hum.type = 'sawtooth'; hum.frequency.value = 120;
+  const humFilter = audioCtx.createBiquadFilter();
+  humFilter.type = 'lowpass'; humFilter.frequency.value = 320;
+  lampHumGain = audioCtx.createGain(); lampHumGain.gain.value = 0;
+  hum.connect(humFilter).connect(lampHumGain).connect(sfxGain);
+  hum.start();
+  // birds by day, crickets by night — scheduled chirps, gain-gated
+  const chirp = () => {
+    if (settings.sound > 0 && audioCtx) {
+      const night = (window as any).__msNightT ?? 0;
+      if (night < 0.45 && Math.random() < 0.75) {
+        const f = 2400 + Math.random() * 1600;
+        beep(f, 0.09, 'sine', 0.035 * (1 - night), { slide: 500 });
+        if (Math.random() < 0.6) beep(f * 1.12, 0.08, 'sine', 0.03 * (1 - night), { slide: -400, delay: 0.14 });
+      } else if (night >= 0.45) {
+        for (let i = 0; i < 4; i++) beep(4300, 0.045, 'sine', 0.022 * night, { delay: i * 0.09 });
+      }
+    }
+    setTimeout(chirp, 1400 + Math.random() * 3200);
+  };
+  chirp();
+}
+function updateAmbience(nightT: number, lampProximity: number) {
+  (window as any).__msNightT = nightT;
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  ambDayGain?.gain.setTargetAtTime(0.028 * (1 - nightT), t, 0.4);
+  ambNightGain?.gain.setTargetAtTime(0.05 * nightT, t, 0.4);
+  lampHumGain?.gain.setTargetAtTime(0.02 * nightT * lampProximity, t, 0.25);
+  if (nightMusicGain) {
+    const hunt = (window as any).__msPhase === 'hunt' ? 1 : 0;
+    nightMusicGain.gain.setTargetAtTime(settings.music * 0.55 * nightT * hunt, t, 0.8);
+  }
+  if (musicGain) {
+    const hunt = (window as any).__msPhase === 'hunt' ? 0.35 : 1;
+    musicGain.gain.setTargetAtTime(settings.music * 0.5 * hunt, t, 0.8);
+  }
+}
+addEventListener('pointerdown', () => { ensureAudio(); startMusic(); startAmbience(); }, { passive: true });
 
 function vibrate(pattern: number | number[]) {
   if (!settings.vibration) return;
   try { navigator.vibrate?.(pattern); } catch { /* unsupported */ }
 }
+
 
 // ============================== Renderer / scene ==============================
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -176,6 +367,7 @@ function applyGraphics() {
     world.sun.castShadow = p.shadows;
   }
   scene.traverse((o: any) => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
+  world?.setQuality(settings.graphics);
 }
 function applySettings() {
   if (sfxGain) sfxGain.gain.value = settings.sound;
@@ -210,36 +402,20 @@ function brightenMaterials(root: THREE.Object3D) {
   });
 }
 
-/** Kenney blaster + scope, barrel toward +Z, tinted per shop gun. */
+/** Procedural sniper rifle (src/guns.ts), barrel toward +Z. */
 function buildGunGroup(gun: GunDef): THREE.Group {
-  const holder = new THREE.Group();
-  const { group } = cloneModel(gun.model);
-  const bb = modelBBox(gun.model);
-  const len = bb.max.z - bb.min.z;
-  const s = 1.05 / len;
-  group.scale.setScalar(s);
-  group.rotation.y = Math.PI; // Kenney blasters point -Z; flip barrel to +Z (forward)
-  group.position.set(
-    (bb.min.x + bb.max.x) / 2 * s,
-    -(bb.min.y + bb.max.y) / 2 * s,
-    (bb.min.z + bb.max.z) / 2 * s,
-  );
-  brightenMaterials(group);
-  if (gun.tint !== null) {
-    group.traverse((o: any) => {
-      if (o.isMesh && o.material?.color) o.material.color = new THREE.Color(gun.tint);
-    });
-  }
-  const scope = cloneModel('scope-large-a').group;
-  const sbb = modelBBox('scope-large-a');
-  const ss = 0.34 / (sbb.max.z - sbb.min.z);
-  scope.scale.setScalar(ss);
-  scope.position.set(0, 0.17, 0.05);
-  brightenMaterials(scope);
-  holder.add(group, scope);
-  return holder;
+  return buildSniper(gun);
 }
 
+/** Two-hand sniper hold: right hand on grip, left hand under handguard. */
+function poseArms(root: THREE.Object3D, pitch: number) {
+  // Arm bones extend sideways (T-pose): yaw swings them forward to the
+  // rifle, roll drops them to chest height, pitch tracks the aim.
+  root.traverse((o: any) => {
+    if (o.name === 'arm-right') { o.rotation.order = 'YXZ'; o.rotation.set(-pitch * 0.8, 1.04, 0.46); }
+    else if (o.name === 'arm-left') { o.rotation.order = 'YXZ'; o.rotation.set(-pitch * 0.8, -1.3, -0.3); }
+  });
+}
 const BOT_NAMES = ['Bubbles', 'Pickle', 'Noodle', 'Waffle', 'Zippy', 'Mango', 'Turbo', 'Pepper', 'Biscuit', 'Rocket'];
 
 class Actor {
@@ -264,12 +440,22 @@ class Actor {
   lastHurtAt = -99;
   elims = 0;
   survivedSecs = 0;
+  rangeScore = 0;      // target-range bonus coins (seeker, hide phase)
+  rangeHits = 0;
+  rangeStreak = 0;
   // visuals
   group = new THREE.Group();
   body: THREE.Group;
   mixer: THREE.AnimationMixer;
   actions = new Map<string, THREE.AnimationAction>();
   curAnim = '';
+  // Layered animation: legs play walk/idle/crouch while the upper body
+  // always holds the sniper with both hands (holding-both clip, masked
+  // to torso/arms/head). Full-body clips (emote/die) take over entirely.
+  lowerActions = new Map<string, THREE.AnimationAction>();
+  upperAction: THREE.AnimationAction | null = null;
+  curLower = '';
+  torsoBone: THREE.Object3D | null = null;
   gunGroup = new THREE.Group();
   ring: THREE.Mesh;
   glint: THREE.Sprite;
@@ -296,8 +482,12 @@ class Actor {
   };
 
   skin: SkinDef = SKINS[0];
+  outfitId = 'none';
+  gearId = 'none';
   emoteClip = '';
-  constructor(id: string, name: string, isBot: boolean, charIdx: number, skin?: SkinDef) {
+  constructor(id: string, name: string, isBot: boolean, charIdx: number, skin?: SkinDef, outfitId = 'none', gearId = 'none') {
+    this.outfitId = outfitId;
+    this.gearId = gearId;
     this.id = id; this.name = name; this.isBot = isBot;
     this.skin = skin || SKINS[charIdx % SKINS.length];
     const { group, animations } = cloneModel(this.skin.model);
@@ -317,6 +507,29 @@ class Actor {
     this.group.add(group);
     this.mixer = new THREE.AnimationMixer(group);
     for (const clip of animations) this.actions.set(clip.name, this.mixer.clipAction(clip));
+    const masked = (clipName: string, bones: string[]) => {
+      const src = animations.find(c => c.name === clipName);
+      if (!src) return null;
+      const clip = new THREE.AnimationClip(clipName + '-masked', src.duration,
+        src.tracks.filter(t => bones.some(b => t.name.startsWith(b + '.'))));
+      return this.mixer.clipAction(clip);
+    };
+    for (const n of ['idle', 'walk', 'sprint', 'crouch', 'jump', 'fall']) {
+      const a = masked(n, ['root', 'leg-left', 'leg-right']);
+      if (a) this.lowerActions.set(n, a);
+    }
+    this.upperAction = null; // arms are posed directly (poseArms) for a true two-hand hold
+    group.traverse((o: any) => { if (o.name === 'torso') this.torsoBone = o; });
+    // outfit + gear ride the rig bones
+    const outfit = buildOutfit(outfitById(outfitId));
+    if (outfit.children.length && this.torsoBone) this.torsoBone.add(outfit);
+    const gear = buildGear(gearById(gearId));
+    if (gear.group.children.length) {
+      let headBone: THREE.Object3D | null = null;
+      group.traverse((o: any) => { if (o.name === 'head') headBone = o; });
+      const attachTo = gear.attach === 'head' ? headBone : this.torsoBone;
+      if (attachTo) (attachTo as THREE.Object3D).add(gear.group);
+    }
     // team ring
     this.ring = new THREE.Mesh(
       new THREE.RingGeometry(0.42, 0.56, 28),
@@ -334,11 +547,11 @@ class Actor {
       map: glintTexture(), color: 0xfff6b0, transparent: true, opacity: 0, depthTest: false,
     }));
     this.glint.scale.setScalar(0.9);
-    this.glint.position.set(0.35, 1.5, 0.5);
+    this.glint.position.set(0.24, 1.14, 0.55);
     this.group.add(this.glint);
     // seeker flashlight
     this.flashlight = new THREE.SpotLight(0xfff2cc, 0, 34, 0.42, 0.5, 1.2);
-    this.flashlight.position.set(0, 1.6, 0);
+    this.flashlight.position.set(0, 1.15, 0);
     this.group.add(this.flashlight);
     this.group.add(this.flashlight.target);
     scene.add(this.group);
@@ -348,7 +561,11 @@ class Actor {
     this.gun = gun;
     this.gunGroup.clear();
     this.gunGroup.add(buildGunGroup(gun));
-    this.gunGroup.position.set(0.34, 1.32, 0.42);
+    // Held at chest/shoulder height in both hands, barrel forward —
+    // the mini character's shoulders sit near y=0.74, so the old
+    // y=1.32 floated the gun in front of the face.
+    this.gunGroup.position.set(0.22, 0.95, 0.36);
+    this.gunGroup.scale.setScalar(1.22);
     if (!this.gunGroup.parent) this.group.add(this.gunGroup);
   }
 
@@ -383,19 +600,50 @@ class Actor {
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.yaw;
     this.gunGroup.rotation.x = -this.pitch;
-    this.gunGroup.visible = this.alive;
+    const scopedLocal = this.isLocal && this.aiming &&
+      (game.phase === 'hunt' || (game.phase === 'hide' && this.role === 'seeker'));
+    this.gunGroup.visible = this.alive && !scopedLocal;
+    // hide own body while scoped so it never blocks the lens
+    this.body.visible = !scopedLocal;
+    const crouchDrop = this.crouching ? 0.3 : 0;
+    const aimRaise = this.aiming ? 0.15 : 0;
+    this.gunGroup.position.set(0.3, 0.95 + aimRaise - crouchDrop, 0.36);
     this.ring.visible = this.alive;
     this.nameSprite.visible = this.alive && !this.isLocal;
-    // animation state
-    if (this.emoteClip && this.alive) this.playAnim(this.emoteClip, 0.15);
-    else if (!this.alive) this.playAnim('die', 0.1);
-    else if (this.crouching) this.playAnim(this.aiming ? 'crouch' : 'crouch');
-    else if (this.moving) this.playAnim(this.sprinting ? 'sprint' : 'walk');
-    else if (this.aiming) this.playAnim('holding-both');
-    else this.playAnim('idle');
-    const act = this.actions.get(this.curAnim);
-    if (act) act.timeScale = this.curAnim === 'walk' || this.curAnim === 'sprint' ? 1.25 : 1;
+    // animation state: full-body for emote/death, layered otherwise
+    const fullBody = (this.emoteClip && this.alive) ? this.emoteClip : (!this.alive ? 'die' : '');
+    if (fullBody) {
+      this.playAnim(fullBody, 0.15);
+      this.upperAction?.fadeOut(0.12);
+      const low = this.lowerActions.get(this.curLower);
+      if (low) low.fadeOut(0.12);
+      this.curLower = '';
+    } else {
+      if (this.curAnim) {
+        this.actions.get(this.curAnim)?.fadeOut(0.15);
+        this.curAnim = '';
+      }
+      const airborne = this.pos.y > groundHeightAt(world, this.pos.x, this.pos.z) + 0.25;
+      const lowerName = airborne ? (this.velY > 0.5 ? 'jump' : 'fall')
+        : this.crouching ? 'crouch'
+        : this.moving ? (this.sprinting ? 'sprint' : 'walk') : 'idle';
+      if (lowerName !== this.curLower) {
+        const next = this.lowerActions.get(lowerName) || this.lowerActions.get('idle');
+        const prev = this.lowerActions.get(this.curLower);
+        if (next) { next.reset().setEffectiveWeight(1).fadeIn(0.16).play(); }
+        if (prev && prev !== next) prev.fadeOut(0.16);
+        this.curLower = lowerName;
+      }
+      const low = this.lowerActions.get(this.curLower);
+      if (low) low.timeScale = this.curLower === 'walk' || this.curLower === 'sprint' ? 1.3 : 1;
+      // arms posed after mixer.update below
+    }
     this.mixer.update(dt);
+    if (!fullBody) {
+      poseArms(this.body, this.pitch);
+      // lean the torso with aim pitch so the hold tracks the barrel
+      if (this.torsoBone) this.torsoBone.rotation.x += -this.pitch * 0.35;
+    }
     // flashlight for seekers at night
     const fl = this.role === 'seeker' && this.alive ? nightT * 160 : 0;
     this.flashlight.intensity = fl;
@@ -454,14 +702,57 @@ function makeTextSprite(text: string): THREE.Sprite {
 }
 
 // ============================== Effects ==============================
-interface Tracer { line: THREE.Line; until: number; }
+interface Tracer { mesh: THREE.Mesh; until: number; }
 const tracers: Tracer[] = [];
 function spawnTracer(from: THREE.Vector3, to: THREE.Vector3, color: number) {
-  const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
-  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
-  const line = new THREE.Line(geo, mat);
-  scene.add(line);
-  tracers.push({ line, until: performance.now() / 1000 + 0.14 });
+  // Glowing cylinder core (lines render 1px thin and look weak)
+  const dir = new THREE.Vector3().subVectors(to, from);
+  const len = Math.max(0.1, dir.length());
+  const geo = new THREE.CylinderGeometry(0.035, 0.012, len, 7, 1, true);
+  const mat = new THREE.MeshBasicMaterial({
+    color, transparent: true, opacity: 0.9,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.copy(from).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  scene.add(mesh);
+  tracers.push({ mesh, until: performance.now() / 1000 + 0.16 });
+}
+// Muzzle flash sprite + ejected shell casings + elimination shockwave
+const flashSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: glintTexture(), color: 0xffd98a, transparent: true, opacity: 0,
+  blending: THREE.AdditiveBlending, depthWrite: false,
+}));
+flashSprite.scale.setScalar(1.15);
+scene.add(flashSprite);
+interface Shell { mesh: THREE.Mesh; vel: THREE.Vector3; spin: number; until: number; }
+const shells: Shell[] = [];
+function spawnShell(at: THREE.Vector3, right: THREE.Vector3) {
+  const mesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.016, 0.016, 0.055, 6),
+    new THREE.MeshStandardMaterial({ color: 0xd9a41f, roughness: 0.3, metalness: 0.8 }),
+  );
+  mesh.position.copy(at);
+  scene.add(mesh);
+  shells.push({
+    mesh,
+    vel: right.clone().multiplyScalar(1.1 + Math.random() * 0.5).add(new THREE.Vector3(0, 1.7, 0)),
+    spin: 9 + Math.random() * 7,
+    until: performance.now() / 1000 + 0.85,
+  });
+}
+interface RingFx { mesh: THREE.Mesh; until: number; }
+const ringFx: RingFx[] = [];
+function spawnShockwave(at: THREE.Vector3, color: number) {
+  const mesh = new THREE.Mesh(
+    new THREE.RingGeometry(0.3, 0.52, 36),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }),
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(at.x, Math.max(0.06, at.y - 1.1), at.z);
+  scene.add(mesh);
+  ringFx.push({ mesh, until: performance.now() / 1000 + 0.6 });
 }
 interface Burst { points: THREE.Points; vel: Float32Array; until: number; }
 const bursts: Burst[] = [];
@@ -486,8 +777,24 @@ function updateEffects(now: number, dt: number) {
   for (let i = tracers.length - 1; i >= 0; i--) {
     const t = tracers[i];
     const left = t.until - now;
-    (t.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, left / 0.14) * 0.95;
-    if (left <= 0) { scene.remove(t.line); t.line.geometry.dispose(); tracers.splice(i, 1); }
+    (t.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, left / 0.16) * 0.9;
+    if (left <= 0) { scene.remove(t.mesh); t.mesh.geometry.dispose(); tracers.splice(i, 1); }
+  }
+  (flashSprite.material as THREE.SpriteMaterial).opacity *= Math.pow(0.000001, dt * 2.2);
+  for (let i = shells.length - 1; i >= 0; i--) {
+    const sh = shells[i];
+    sh.vel.y -= 9.5 * dt;
+    sh.mesh.position.addScaledVector(sh.vel, dt);
+    sh.mesh.rotation.x += sh.spin * dt;
+    sh.mesh.rotation.z += sh.spin * 0.7 * dt;
+    if (sh.until <= now) { scene.remove(sh.mesh); sh.mesh.geometry.dispose(); shells.splice(i, 1); }
+  }
+  for (let i = ringFx.length - 1; i >= 0; i--) {
+    const r = ringFx[i];
+    const f = 1 - Math.max(0, r.until - now) / 0.6;
+    r.mesh.scale.setScalar(1 + f * 7);
+    (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - f);
+    if (r.until <= now) { scene.remove(r.mesh); r.mesh.geometry.dispose(); ringFx.splice(i, 1); }
   }
   for (let i = bursts.length - 1; i >= 0; i--) {
     const b = bursts[i];
@@ -524,8 +831,9 @@ const game = {
   coinTotal: 0,
 };
 const net = new Net();
+let sunsetWarned = false;
 let mode: 'solo' | 'host' | 'guest' = 'solo';
-const lobbyHumans = new Map<string, { name: string; pref: string; gun: string; skin: string; ready: boolean }>();
+const lobbyHumans = new Map<string, { name: string; pref: string; gun: string; skin: string; outfit: string; gear: string; ready: boolean }>();
 let myReady = false;
 let guestLobbyPlayers: { id: string; name: string; ready: boolean }[] = [];
 
@@ -538,28 +846,28 @@ function nowS() { return performance.now() / 1000; }
 function buildRoster() {
   for (const a of game.actors) a.dispose();
   game.actors = [];
-  const humans: { id: string; name: string; pref: string; gun: string; skin: string }[] = [
-    { id: game.localId, name: 'You', pref: mode === 'solo' ? spinRole() : '', gun: save.equipped, skin: save.equippedSkin },
+  const humans: { id: string; name: string; pref: string; gun: string; skin: string; outfit: string; gear: string }[] = [
+    { id: game.localId, name: 'You', pref: mode === 'solo' ? spinRole() : '', gun: save.equipped, skin: save.equippedSkin, outfit: save.equippedOutfit, gear: save.equippedGear },
   ];
   if (mode === 'host') {
     let i = 1;
-    for (const [id, h] of lobbyHumans) humans.push({ id, name: h.name || `Friend ${i++}`, pref: '', gun: h.gun, skin: h.skin });
+    for (const [id, h] of lobbyHumans) humans.push({ id, name: h.name || `Friend ${i++}`, pref: '', gun: h.gun, skin: h.skin, outfit: h.outfit, gear: h.gear });
   }
   // decide seeker slots: honor prefs first, then fill
-  const slots: { id: string; name: string; isBot: boolean; gun: string; skin: string }[] = humans.map(h => ({ id: h.id, name: h.name, isBot: false, gun: h.gun, skin: h.skin }));
+  const slots: { id: string; name: string; isBot: boolean; gun: string; skin: string; outfit: string; gear: string }[] = humans.map(h => ({ id: h.id, name: h.name, isBot: false, gun: h.gun, skin: h.skin, outfit: h.outfit, gear: h.gear }));
   const usedNames = new Set<string>();
   while (slots.length < TOTAL_ACTORS) {
     let name = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
     while (usedNames.has(name)) name = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
     usedNames.add(name);
-    slots.push({ id: 'bot-' + slots.length, name, isBot: true, gun: GUNS[Math.floor(Math.random() * 3)].id, skin: SKINS[Math.floor(Math.random() * SKINS.length)].id });
+    slots.push({ id: 'bot-' + slots.length, name, isBot: true, gun: GUNS[Math.floor(Math.random() * 3)].id, skin: SKINS[Math.floor(Math.random() * SKINS.length)].id, outfit: OUTFITS[Math.floor(Math.random() * OUTFITS.length)].id, gear: GEAR[Math.floor(Math.random() * GEAR.length)].id });
   }
   const seekerIds = assignSeekers(
     slots.map(s => ({ id: s.id, isBot: s.isBot, pref: humans.find(h => h.id === s.id)?.pref || '' })),
     SEEKERS,
   );
   slots.forEach((s, i) => {
-    const a = new Actor(s.id, s.name, s.isBot, i, skinById(s.skin));
+    const a = new Actor(s.id, s.name, s.isBot, i, skinById(s.skin), s.outfit, s.gear);
     a.isLocal = s.id === game.localId;
     a.setRole(seekerIds.has(s.id) ? 'seeker' : 'hider');
     a.setGun(gunById(s.gun));
@@ -580,11 +888,12 @@ function startRound() {
     a.yaw = Math.random() * Math.PI * 2;
   });
   seekers.forEach((a, i) => {
-    a.pos.set(world.seekerSpawn.x + (i - (seekers.length - 1) / 2) * 2.2, 0, world.seekerSpawn.z);
+    a.pos.set(world.seekerSpawn.x + (i - (seekers.length - 1) / 2) * 4.5, 0, world.seekerSpawn.z);
     a.yaw = Math.PI; // face into the city (-Z is yaw PI with our convention: dir=(sin,cos) -> (0,-1))
   });
   for (const a of game.actors) {
     a.hp = maxHpForMode(game.mode); a.alive = true; a.elims = 0; a.survivedSecs = 0;
+    a.rangeScore = 0; a.rangeHits = 0; a.rangeStreak = 0; a.emoteClip = '';
     a.input = emptyInput(); a.nextShotAt = 0; a.velY = 0;
     a.bot.state = a.role === 'hider' ? 'toHide' : 'caged';
     a.bot.hideSpot.copy(world.hideSpots[Math.floor(Math.random() * world.hideSpots.length)]);
@@ -596,6 +905,7 @@ function startRound() {
   // hiding time while their role is being revealed.
   game.phaseEndsAt = nowS() + SPIN_SECS + HIDE_TIME;
   game.winner = '';
+  sunsetWarned = false;
   game.startedAt = nowS();
   if (mode === 'host') {
     net.broadcast({ t: 'start', roster: rosterMsg(), phaseEndsIn: SPIN_SECS + HIDE_TIME, gameMode: game.mode, map: currentMap });
@@ -604,12 +914,13 @@ function startRound() {
   hideAllScreens();
   showRoleSpinner(me?.role ?? 'hider', () => {
     showGameUI();
-    centerMsg(me?.role === 'seeker' ? 'Wait for night, then hunt.' : 'RUN AND HIDE. 30 seconds.', 3600);
+    sfx.hideStart();
+    centerMsg(me?.role === 'seeker' ? 'TARGET RANGE: shoot targets for bonus coins.' : 'RUN AND HIDE. 30 seconds.', 4200);
   });
 }
 
 function rosterMsg() {
-  return game.actors.map(a => ({ id: a.id, name: a.name, role: a.role, gun: a.gun.id, skin: a.skin.id, isBot: a.isBot, x: a.pos.x, z: a.pos.z, yaw: a.yaw }));
+  return game.actors.map(a => ({ id: a.id, name: a.name, role: a.role, gun: a.gun.id, skin: a.skin.id, outfit: a.outfitId, gear: a.gearId, isBot: a.isBot, x: a.pos.x, z: a.pos.z, yaw: a.yaw }));
 }
 
 // ============================== Shooting (host authoritative) ==============================
@@ -683,7 +994,8 @@ function fireShot(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3) {
         victim.hp = 0; victim.alive = false;
         shooter.elims++;
         killFeed(`${shooter.name} eliminated ${victim.name}`);
-        spawnBurst(victim.eyePos(new THREE.Vector3()), 0xffd23f, 26, 4.2);
+        spawnBurst(victim.eyePos(new THREE.Vector3()), 0xffd23f, 34, 4.6);
+        spawnShockwave(victim.pos, 0xffd23f);
       }
       if (shooter.isLocal) { showHitmarker(killed); killed ? sfx.kill() : sfx.hit(); if (killed) vibrate(45); }
       if (victim.isLocal) { sfx.hurt(); damageFlash(); vibrate(90); }
@@ -710,10 +1022,139 @@ function applyShotFx(shooter: Actor, muzzle: THREE.Vector3, end: THREE.Vector3, 
   spawnTracer(muzzle, end, shooter.gun.tracer);
   spawnBurst(end, hit ? 0xff5964 : 0xffe9a8, hit ? 18 : 10, 2.6);
   muzzleLight.position.copy(muzzle);
-  muzzleLight.intensity = 26;
+  muzzleLight.intensity = 30;
+  flashSprite.position.copy(muzzle);
+  (flashSprite.material as THREE.SpriteMaterial).opacity = 0.95;
+  flashSprite.material.rotation = Math.random() * Math.PI;
+  const dir = shooter.aimDir(new THREE.Vector3());
+  spawnShell(muzzle.clone().addScaledVector(dir, -0.55), new THREE.Vector3(-dir.z, 0, dir.x));
   const me = localActor();
   const d = me ? me.pos.distanceTo(shooter.pos) : 0;
-  if (shooter.isLocal || d < 16) sfx.shoot(); else if (d < 60) sfx.farShoot();
+  if (shooter.isLocal) {
+    sfx.shoot(shooter.aiming);
+  } else if (me && d < 95) {
+    // spatial: pan by direction relative to where I'm looking
+    const to = new THREE.Vector3().subVectors(shooter.pos, me.pos);
+    const ang = angleDiff(Math.atan2(to.x, to.z), look.yaw);
+    sfx.farShoot(d, Math.sin(ang) * -0.85);
+  }
+}
+
+// ============================== Seeker target range ==============================
+// Moving targets on the cage backstop during the hide phase. Positions
+// are deterministic from hide elapsed time (src/range.ts) so host and
+// guests render identical targets; hits are host-authoritative.
+const rangeGroup = new THREE.Group();
+scene.add(rangeGroup);
+const rangeMeshes: THREE.Group[] = [];
+const rangeCooldownUntil = new Array(RANGE_TARGETS).fill(0);
+function buildRangeTargets() {
+  if (rangeMeshes.length) return;
+  const ringCols = [0xffffff, 0x2b9fff, 0xff5964, 0xffd23f];
+  for (let i = 0; i < RANGE_TARGETS; i++) {
+    const t = new THREE.Group();
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.5, 8),
+      new THREE.MeshStandardMaterial({ color: 0x8d94a6, roughness: 0.5, metalness: 0.5 }));
+    pole.position.y = -0.95;
+    t.add(pole);
+    // concentric rings, bullseye in front
+    const radii = [RANGE_RADIUS, RANGE_RADIUS * 0.72, RANGE_RADIUS * 0.45, RANGE_RADIUS * 0.2];
+    radii.forEach((r, ri) => {
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 26),
+        new THREE.MeshStandardMaterial({ color: ringCols[ri], roughness: 0.55, side: THREE.DoubleSide }));
+      disc.position.z = ri * 0.012;
+      t.add(disc);
+    });
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(RANGE_RADIUS, 0.028, 8, 30),
+      new THREE.MeshStandardMaterial({ color: 0x23242c, roughness: 0.5 }));
+    t.add(rim);
+    rangeGroup.add(t);
+    rangeMeshes.push(t);
+  }
+}
+function hideElapsed(): number {
+  return THREE.MathUtils.clamp(HIDE_TIME - (game.phaseEndsAt - nowS()), 0, HIDE_TIME);
+}
+function updateRangeTargets() {
+  buildRangeTargets();
+  const show = game.phase === 'hide';
+  rangeGroup.visible = show;
+  if (!show) return;
+  const elapsed = hideElapsed();
+  const now = nowS();
+  for (let i = 0; i < RANGE_TARGETS; i++) {
+    const pose = rangeTargetPose(i, elapsed);
+    const mesh = rangeMeshes[i];
+    mesh.position.set(pose.x, pose.y, pose.z);
+    const cooling = now < rangeCooldownUntil[i];
+    const pop = cooling ? 0.25 : 1;
+    mesh.scale.setScalar(pop);
+    mesh.rotation.z = cooling ? 0.7 : 0;
+  }
+}
+function fireRange(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3) {
+  const now = nowS();
+  if (!shooter.alive || now < shooter.nextShotAt) return;
+  shooter.nextShotAt = now + shooter.gun.reload;
+  const elapsed = hideElapsed();
+  let bestIdx = -1;
+  let bestDist = Infinity;
+  let bestCenterDist = Infinity;
+  for (let i = 0; i < RANGE_TARGETS; i++) {
+    if (now < rangeCooldownUntil[i]) continue;
+    const pose = rangeTargetPose(i, elapsed);
+    const center = new THREE.Vector3(pose.x, pose.y, pose.z);
+    const to = new THREE.Vector3().subVectors(center, origin);
+    const along = to.dot(dir);
+    if (along < 0) continue;
+    const closest = origin.clone().addScaledVector(dir, along);
+    const centerDist = closest.distanceTo(center);
+    if (centerDist <= RANGE_RADIUS && along < bestDist) {
+      bestDist = along; bestIdx = i; bestCenterDist = centerDist;
+    }
+  }
+  const wallDist = raycastWorld(world, origin, dir, 60);
+  const endDist = bestIdx >= 0 ? bestDist : Math.min(wallDist, 40);
+  const end = origin.clone().addScaledVector(dir, endDist);
+  const muzzle = shooter.eyePos(new THREE.Vector3()).addScaledVector(dir, 0.7);
+  muzzle.y -= 0.25;
+  applyShotFx(shooter, muzzle, end, bestIdx >= 0);
+  if (bestIdx >= 0) {
+    const points = rangePoints(bestCenterDist);
+    shooter.rangeStreak++;
+    const bonus = streakBonus(shooter.rangeStreak);
+    shooter.rangeHits++;
+    shooter.rangeScore += points + bonus;
+    rangeCooldownUntil[bestIdx] = now + 1.15;
+    spawnBurst(end, points >= 8 ? 0xffd23f : 0x3ddc84, points >= 8 ? 22 : 13, 3);
+    if (shooter.isLocal) {
+      showHitmarker(points >= 8);
+      sfx.rangeHit(points, shooter.rangeStreak);
+      if (bonus > 0) centerMsg(`STREAK BONUS +${bonus}`, 1300);
+      updateRangeHud();
+    }
+    if (mode === 'host') {
+      net.broadcast({
+        t: 'rangehit', id: shooter.id, idx: bestIdx, points, bonus,
+        total: shooter.rangeScore, hits: shooter.rangeHits, streak: shooter.rangeStreak,
+      });
+    }
+  } else {
+    shooter.rangeStreak = 0;
+    if (mode === 'host' && !shooter.isLocal) net.send(shooter.id, { t: 'rangemiss' });
+    if (shooter.isLocal) updateRangeHud();
+  }
+}
+function updateRangeHud() {
+  const me = localActor();
+  const el = document.getElementById('rangeHud');
+  if (!el || !me) return;
+  const show = game.phase === 'hide' && me.role === 'seeker';
+  el.classList.toggle('hidden', !show);
+  if (show) {
+    el.innerHTML = `TARGET RANGE&nbsp; <b>${me.rangeHits} hits</b> · <b>+${me.rangeScore} coins</b>` +
+      (me.rangeStreak >= 2 ? ` · streak x${me.rangeStreak}` : '');
+  }
 }
 
 function checkWin() {
@@ -736,6 +1177,7 @@ function endRound(winner: Role) {
     const won = a.role === winner;
     lines.push([won ? 'Win bonus' : 'Playing bonus', won ? 100 : 40]);
     if (a.elims > 0) lines.push([`${game.mode === 'infected' && a.role === 'seeker' ? 'Infections / eliminations' : 'Eliminations'} x${a.elims}`, a.elims * 25]);
+    if (a.rangeScore > 0) lines.push([`Target range x${a.rangeHits}`, a.rangeScore]);
     if (a.role === 'hider') {
       const surviveBonus = a.alive ? 50 : Math.floor(a.survivedSecs / 30) * 10;
       if (surviveBonus > 0) lines.push([a.alive ? 'Survived till sunrise' : 'Survival time', surviveBonus]);
@@ -794,6 +1236,11 @@ function simulate(dt: number) {
     endRound('hider');
   }
   // night amount: sunset in last 6s of hide, full night, sunrise in last 6s of hunt
+  if (game.phase === 'hide' && game.phaseEndsAt - now < 6.2 && !sunsetWarned) {
+    sunsetWarned = true;
+    sfx.sunsetWarn();
+    centerMsg('Sunset… seekers release soon.', 2400);
+  }
   if (game.phase === 'hide') {
     const left = game.phaseEndsAt - now;
     game.nightT = THREE.MathUtils.clamp(1 - left / 6, 0, 1) * 0.85;
@@ -832,7 +1279,7 @@ function stepActor(a: Actor, dt: number, now: number) {
   const inp = a.input;
   a.yaw = inp.yaw;
   a.pitch = THREE.MathUtils.clamp(inp.pitch, -1.25, 1.25);
-  a.aiming = inp.aim && game.phase === 'hunt';
+  a.aiming = inp.aim && (game.phase === 'hunt' || (game.phase === 'hide' && a.role === 'seeker'));
   a.crouching = inp.crouch;
   const caged = game.phase === 'hide' && a.role === 'seeker';
   let speed = a.crouching ? 2.1 : inp.sprint && !a.aiming ? 7.4 : 4.9;
@@ -849,17 +1296,28 @@ function stepActor(a: Actor, dt: number, now: number) {
     wish.normalize().multiplyScalar(speed * mag * dt);
     a.pos.add(wish);
   }
-  // jump / gravity
-  if (inp.jump && a.pos.y <= 0.001 && !caged) a.velY = 5.2;
-  if (a.pos.y > 0 || a.velY > 0) {
-    a.velY -= 14 * dt;
-    a.pos.y += a.velY * dt;
-    if (a.pos.y < 0) { a.pos.y = 0; a.velY = 0; }
+  // jump / gravity (height-aware: rooftops, ramps, Moon Base gravity)
+  const groundY = groundHeightAt(world, a.pos.x, a.pos.z);
+  const grounded = a.pos.y <= groundY + 0.02;
+  if (inp.jump && grounded && !caged) {
+    a.velY = world.gravity < 0.8 ? 5.6 : 5.2;
+    if (a.isLocal) sfx.jump();
   }
-  collideCircle(world, a.pos, 0.42);
+  if (!grounded || a.velY > 0) {
+    a.velY -= 14 * world.gravity * dt;
+    a.pos.y += a.velY * dt;
+    const gy = groundHeightAt(world, a.pos.x, a.pos.z);
+    if (a.pos.y <= gy) {
+      if (a.isLocal && a.velY < -4.5) sfx.land();
+      a.pos.y = gy; a.velY = 0;
+    }
+  } else if (groundY > a.pos.y) {
+    a.pos.y = groundY; // walked up a ramp / step
+  }
+  collideCircle(world, a.pos, 0.42, a.pos.y);
   if (caged) {
-    a.pos.x = THREE.MathUtils.clamp(a.pos.x, -3, 3);
-    a.pos.z = THREE.MathUtils.clamp(a.pos.z, 49.8, 58.6);
+    a.pos.x = THREE.MathUtils.clamp(a.pos.x, -7.6, 7.6);
+    a.pos.z = THREE.MathUtils.clamp(a.pos.z, 50.1, 58.7);
   }
   // firing
   if (inp.fire) {
@@ -868,8 +1326,13 @@ function stepActor(a: Actor, dt: number, now: number) {
       const origin = a.eyePos(new THREE.Vector3());
       fireShot(a, origin, a.aimDir(new THREE.Vector3()));
       if (a.isLocal) setTimeout(() => sfx.reload(), 260);
+    } else if (game.phase === 'hide' && a.role === 'seeker') {
+      // Target range: seekers practice for bonus coins while hiders hide.
+      const origin = a.eyePos(new THREE.Vector3());
+      fireRange(a, origin, a.aimDir(new THREE.Vector3()));
+      if (a.isLocal) setTimeout(() => sfx.reload(), 260);
     } else if (a.isLocal && game.phase === 'hide') {
-      centerMsg('Guns unlock at night.', 1400);
+      centerMsg('Guns unlock at night. Keep hiding.', 1400);
     }
   }
 }
@@ -895,6 +1358,43 @@ function botMoveToward(a: Actor, target: THREE.Vector3, dt: number, sprint = fal
   a.input.mx = md.dot(r);
   a.input.sprint = sprint;
   return dist;
+}
+/** Move toward a target, routing via ramp waypoints for rooftops. */
+function botNavigate(a: Actor, target: THREE.Vector3, dt: number, sprint = false): number {
+  const targetRoof = target.y > 1.5;
+  const onRoof = a.pos.y > 1.5;
+  if (targetRoof !== onRoof && world.roofAccess.length) {
+    // pick the access whose spot is nearest the roof end of the trip
+    const roofPoint = targetRoof ? target : a.pos;
+    let best = world.roofAccess[0];
+    let bestD = Infinity;
+    for (const ra of world.roofAccess) {
+      const d = ra.spot.distanceTo(roofPoint);
+      if (d < bestD) { bestD = d; best = ra; }
+    }
+    if (targetRoof) {
+      // ground -> ramp base -> roof top -> spot
+      if (a.pos.y < 0.4 && a.pos.distanceTo(best.base) > 1.3) {
+        botMoveToward(a, best.base, dt, sprint);
+        return a.pos.distanceTo(target);
+      }
+      if (a.pos.distanceTo(best.top) > 0.9) {
+        botMoveToward(a, best.top, dt, false);
+        return a.pos.distanceTo(target);
+      }
+    } else {
+      // roof -> ramp top -> base -> ground target
+      if (a.pos.distanceTo(best.top) > 0.9 && a.pos.y > 0.4) {
+        botMoveToward(a, best.top, dt, false);
+        return a.pos.distanceTo(target);
+      }
+      if (a.pos.y > 0.4 || a.pos.distanceTo(best.base) > 1.3) {
+        botMoveToward(a, best.base, dt, sprint);
+        return a.pos.distanceTo(target);
+      }
+    }
+  }
+  return botMoveToward(a, target, dt, sprint);
 }
 function turnToward(cur: number, target: number, maxStep: number): number {
   let d = target - cur;
@@ -959,13 +1459,28 @@ function botThink(a: Actor, dt: number, now: number) {
   if (game.phase === 'hide') {
     a.input.aim = false;
     if (a.role === 'hider') {
-      const d = botMoveToward(a, b.hideSpot, dt, true);
+      const d = botNavigate(a, b.hideSpot, dt, true);
       a.input.crouch = d < 1.2;
       if (d < 1.2) { botStop(a); b.state = 'hidden'; }
     } else {
+      // Seeker bots use the target range too — aim at a moving target
+      // and fire now and then (host scores it like a human).
       botStop(a);
-      a.input.yaw += Math.sin(now * 0.7 + a.pos.x) * dt * 0.5; // look around from cage
       a.input.crouch = false;
+      a.input.aim = true;
+      const idx = Math.abs(Math.floor(a.pos.x * 10)) % RANGE_TARGETS;
+      const pose = rangeTargetPose(idx, hideElapsed());
+      const eye = a.eyePos(new THREE.Vector3());
+      const to = new THREE.Vector3(pose.x - eye.x, pose.y - eye.y, pose.z - eye.z);
+      const dist = to.length();
+      a.input.yaw = turnToward(a.input.yaw, Math.atan2(to.x, to.z), dt * 3.2);
+      a.input.pitch += THREE.MathUtils.clamp(Math.asin(to.y / dist) - a.input.pitch, -dt * 3, dt * 3);
+      if (now >= a.nextShotAt && now >= b.aimUntil && Math.random() < dt * 0.55) {
+        a.input.yaw += (Math.random() - 0.5) * 0.035;
+        a.input.pitch += (Math.random() - 0.5) * 0.035;
+        a.input.fire = true;
+        b.aimUntil = now + 0.7 + Math.random() * 0.9;
+      }
     }
     return;
   }
@@ -990,7 +1505,7 @@ function botThink(a: Actor, dt: number, now: number) {
     const target = game.actors.find(e => e.id === b.seenId && e.alive);
     if (target && b.detect > 0.55 && now - b.lastSeenAt < 2.5) {
       const d = a.pos.distanceTo(target.pos);
-      if (d > 15) botMoveToward(a, target.pos, dt, false);
+      if (d > 15) botNavigate(a, target.pos, dt, false);
       else botStop(a);
       a.input.crouch = d > 22;
       botAimAndShoot(a, target, dt, now);
@@ -999,7 +1514,7 @@ function botThink(a: Actor, dt: number, now: number) {
     a.input.aim = false;
     a.input.crouch = false;
     if (b.state === 'investigate' && now - b.lastSeenAt < 14) {
-      const d = botMoveToward(a, b.lastSeenPos, dt, true);
+      const d = botNavigate(a, b.lastSeenPos, dt, true);
       if (d < 2.5) { b.state = 'patrol'; b.repathAt = 0; }
       return;
     }
@@ -1010,7 +1525,7 @@ function botThink(a: Actor, dt: number, now: number) {
       if (Math.random() < 0.4) b.target.copy(world.hideSpots[Math.floor(Math.random() * world.hideSpots.length)]);
       b.repathAt = now + 9 + Math.random() * 6;
     }
-    botMoveToward(a, b.target, dt, Math.random() < 0.5);
+    botNavigate(a, b.target, dt, Math.random() < 0.5);
     return;
   }
 
@@ -1020,7 +1535,7 @@ function botThink(a: Actor, dt: number, now: number) {
     .sort((x, y) => a.pos.distanceTo(x.pos) - a.pos.distanceTo(y.pos))[0];
   const recentlyHurt = now - a.lastHurtAt < 2.5;
   if (b.state === 'flee') {
-    const d = botMoveToward(a, b.hideSpot, dt, true);
+    const d = botNavigate(a, b.hideSpot, dt, true);
     a.input.aim = false;
     a.input.crouch = false;
     if (d < 1.4) b.state = 'hidden';
@@ -1047,7 +1562,7 @@ function botThink(a: Actor, dt: number, now: number) {
   a.input.crouch = true;
   a.input.yaw += Math.sin(now * 0.45 + a.pos.z) * dt * 0.35;
   if (a.pos.distanceTo(b.hideSpot) > 2.5) {
-    const d = botMoveToward(a, b.hideSpot, dt, true);
+    const d = botNavigate(a, b.hideSpot, dt, true);
     a.input.crouch = d < 1.4;
   }
 }
@@ -1166,7 +1681,12 @@ function readLocalInput(): InputState {
 }
 
 /** Sniper scope overlay + HUD chrome fade, in sync with the FOV zoom. */
+let wasScoped = false;
 function setScoped(on: boolean) {
+  if (on !== wasScoped) {
+    wasScoped = on;
+    if (game.phase === 'hunt' || game.phase === 'hide') on ? sfx.scopeIn() : sfx.scopeOut();
+  }
   $('scope').classList.toggle('on', on);
   $('hud').classList.toggle('scoped', on);
 }
@@ -1188,7 +1708,7 @@ function updateCamera(dt: number) {
   const targetFov = aiming && me.alive ? baseFov / me.gun.zoom : baseFov;
   camFov += (targetFov - camFov) * Math.min(1, dt * 12);
   if (Math.abs(camera.fov - camFov) > 0.05) { camera.fov = camFov; camera.updateProjectionMatrix(); }
-  const scoped = aiming && me.alive && game.phase === 'hunt';
+  const scoped = aiming && me.alive && (game.phase === 'hunt' || (game.phase === 'hide' && me.role === 'seeker'));
   setScoped(scoped);
   $('crosshair').style.opacity = scoped ? '0' : '1';
 
@@ -1230,7 +1750,7 @@ laserDot.scale.setScalar(0.35);
 laserDot.visible = false;
 scene.add(laserDot);
 function updateLaser(me: Actor, head: THREE.Vector3, dir: THREE.Vector3) {
-  const show = aiming && me.alive && me.gun.laser && game.phase === 'hunt';
+  const show = aiming && me.alive && me.gun.laser && (game.phase === 'hunt' || (game.phase === 'hide' && me.role === 'seeker'));
   laserLine.visible = show;
   laserDot.visible = show;
   if (!show) return;
@@ -1383,7 +1903,7 @@ function showResults(winner: Role) {
     $('touchUI').classList.add('hidden');
     if (document.pointerLockElement) document.exitPointerLock();
     won ? sfx.win() : sfx.lose();
-    setTimeout(() => sfx.coin(), 450);
+    setTimeout(() => sfx.payout(Math.floor(game.coinTotal / 25)), 450);
   }, 1400);
 }
 
@@ -1518,36 +2038,75 @@ function snapshot(key: string, build: () => THREE.Object3D, camPos: [number, num
     return '';
   }
 }
-function skinShot(skin: SkinDef): string {
-  return snapshot('skin:' + skin.id, () => {
-    const { group, animations } = cloneModel(skin.model);
-    const bb = modelBBox(skin.model);
-    const h = bb.max.y - bb.min.y;
-    const s = 1.72 / h;
-    group.scale.setScalar(s);
-    group.position.y = -bb.min.y * s;
-    brightenMaterials(group);
-    if (skin.tint !== null) {
-      const tintCol = new THREE.Color(skin.tint);
-      group.traverse((o: any) => { if (o.isMesh && o.material?.color) o.material.color.multiply(tintCol); });
-    }
-    const mixer = new THREE.AnimationMixer(group);
-    const clip = animations.find(c => c.name === 'idle') || animations[0];
-    if (clip) { mixer.clipAction(clip).play(); mixer.update(0.4); }
-    const holder = new THREE.Group();
-    holder.add(group);
+/** Character with skin + outfit + gear + held gun, holding pose. */
+function buildCharacter(skin: SkinDef, outfitId: string, gearId: string, gun: GunDef, clipName = ''): { holder: THREE.Group; mixer: THREE.AnimationMixer } {
+  const { group, animations } = cloneModel(skin.model);
+  const bb = modelBBox(skin.model);
+  const h = bb.max.y - bb.min.y;
+  const sc = 1.72 / h;
+  group.scale.setScalar(sc);
+  group.position.y = -bb.min.y * sc;
+  brightenMaterials(group);
+  if (skin.tint !== null) {
+    const tintCol = new THREE.Color(skin.tint);
+    group.traverse((o: any) => { if (o.isMesh && o.material?.color) o.material.color.multiply(tintCol); });
+  }
+  let torso: THREE.Object3D | null = null;
+  let head: THREE.Object3D | null = null;
+  group.traverse((o: any) => {
+    if (o.name === 'torso') torso = o;
+    if (o.name === 'head') head = o;
+  });
+  const outfit = buildOutfit(outfitById(outfitId));
+  if (outfit.children.length && torso) (torso as THREE.Object3D).add(outfit);
+  const gear = buildGear(gearById(gearId));
+  if (gear.group.children.length) {
+    const attachTo = gear.attach === 'head' ? head : torso;
+    if (attachTo) (attachTo as THREE.Object3D).add(gear.group);
+  }
+  const holder = new THREE.Group();
+  holder.add(group);
+  const gunGroup = buildGunGroup(gun);
+  gunGroup.position.set(0.22, 0.95, 0.36);
+  gunGroup.scale.setScalar(1.22);
+  holder.add(gunGroup);
+  if (!clipName) poseArms(group, 0);
+  const mixer = new THREE.AnimationMixer(group);
+  if (clipName) {
+    const clip = animations.find(c => c.name === clipName) || animations.find(c => c.name === 'idle');
+    if (clip) mixer.clipAction(clip).play();
+  } else {
+    // layered: idle legs + holding-both upper body
+    const masked = (name: string, bones: string[]) => {
+      const src = animations.find(c => c.name === name);
+      if (!src) return;
+      const clip = new THREE.AnimationClip(name + '-p', src.duration,
+        src.tracks.filter(t => bones.some(b => t.name.startsWith(b + '.'))));
+      mixer.clipAction(clip).play();
+    };
+    masked('idle', ['root', 'leg-left', 'leg-right']);
+  }
+  return { holder, mixer };
+}
+function charShot(skin: SkinDef, outfitId: string, gearId: string): string {
+  return snapshot(`char:${skin.id}:${outfitId}:${gearId}`, () => {
+    const { holder, mixer } = buildCharacter(skin, outfitId, gearId, gunById(save.equipped));
+    mixer.update(0.4);
     holder.rotation.y = -0.45;
     return holder;
   }, [0, 1.15, 3.4], 0.85);
 }
+function skinShot(skin: SkinDef): string {
+  return charShot(skin, 'none', 'none');
+}
 function gunShot(gun: GunDef): string {
   return snapshot('gun:' + gun.id, () => {
     const g = buildGunGroup(gun);
-    g.scale.setScalar(3.6);
+    g.scale.setScalar(3.35);
     g.position.y = 0.55;
-    g.rotation.y = Math.PI / 2 - 0.35;
+    g.rotation.y = Math.PI / 2 - 0.3;
     return g;
-  }, [0, 0.8, 2.6], 0.55);
+  }, [0, 0.8, 2.75], 0.55);
 }
 
 // ============================== Gun Shop screen ==============================
@@ -1607,8 +2166,8 @@ function renderShop() {
   // 3D preview of the selected gun on the pedestal
   if (!shopPreview) shopPreview = new Preview($('shopPreview'), false);
   const gunGroup = buildGunGroup(gun);
-  gunGroup.scale.setScalar(2.7);
-  gunGroup.position.y = 0.72;
+  gunGroup.scale.setScalar(2.35);
+  gunGroup.position.y = 1.02;
   gunGroup.rotation.y = Math.PI / 2; // side profile like the design
   shopPreview.setObject(gunGroup);
   shopPreview.spin = false; // steady side profile on the stage, like the design
@@ -1622,7 +2181,22 @@ let customTab: CustomTab = 'skins';
 let customIdx = Math.max(0, SKINS.findIndex(s => s.id === save.equippedSkin));
 
 function customItems(): { id: string; name: string; price: number }[] {
-  return customTab === 'emotes' ? EMOTES : SKINS;
+  if (customTab === 'emotes') return EMOTES;
+  if (customTab === 'outfits') return OUTFITS;
+  if (customTab === 'gear') return GEAR;
+  return SKINS;
+}
+function customOwned(): string[] {
+  if (customTab === 'emotes') return save.ownedEmotes;
+  if (customTab === 'outfits') return save.ownedOutfits;
+  if (customTab === 'gear') return save.ownedGear;
+  return save.ownedSkins;
+}
+function customEquipped(): string {
+  if (customTab === 'emotes') return save.equippedEmote;
+  if (customTab === 'outfits') return save.equippedOutfit;
+  if (customTab === 'gear') return save.equippedGear;
+  return save.equippedSkin;
 }
 function renderCustomize() {
   updateCoinLabels();
@@ -1632,27 +2206,13 @@ function renderCustomize() {
   const grid = $('customGrid');
   const soon = $('customSoon');
   const equipBtn = $('btnEquipCustom') as HTMLButtonElement;
-  if (customTab === 'outfits' || customTab === 'gear') {
-    grid.innerHTML = '';
-    grid.classList.add('hidden');
-    soon.classList.remove('hidden');
-    soon.innerHTML = `<b>${customTab === 'outfits' ? 'OUTFITS' : 'GEAR'} COMING SOON</b>` +
-      (customTab === 'outfits'
-        ? 'Hats, shirts and shoes are on the way. Skins and emotes work right now.'
-        : 'Backpacks and gadgets are on the way. Skins and emotes work right now.');
-    $('customName').textContent = customTab === 'outfits' ? 'Outfits' : 'Gear';
-    equipBtn.disabled = true;
-    $('equipCustomLabel').textContent = 'EQUIP';
-    renderCustomPreview();
-    return;
-  }
   grid.classList.remove('hidden');
   soon.classList.add('hidden');
   const items = customItems();
   customIdx = Math.min(customIdx, items.length - 1);
   const sel = items[customIdx];
-  const ownedList = customTab === 'emotes' ? save.ownedEmotes : save.ownedSkins;
-  const equippedId = customTab === 'emotes' ? save.equippedEmote : save.equippedSkin;
+  const ownedList = customOwned();
+  const equippedId = customEquipped();
   $('customName').textContent = sel.name;
   grid.innerHTML = '';
   items.forEach((it, i) => {
@@ -1662,6 +2222,10 @@ function renderCustomize() {
     let art = '';
     if (customTab === 'skins') {
       art = `<img class="cellShot" src="${skinShot(SKINS[i])}" alt="" draggable="false" />`;
+    } else if (customTab === 'outfits') {
+      art = `<img class="cellShot" src="${charShot(skinById(save.equippedSkin), it.id, 'none')}" alt="" draggable="false" />`;
+    } else if (customTab === 'gear') {
+      art = `<img class="cellShot" src="${charShot(skinById(save.equippedSkin), 'none', it.id)}" alt="" draggable="false" />`;
     } else {
       art = `<svg viewBox="0 0 24 24" class="cellIcon" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10" r="1.4" fill="currentColor"/><circle cx="15" cy="10" r="1.4" fill="currentColor"/><path d="M7.5 14.5a5.5 5.5 0 0 0 9 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>`;
     }
@@ -1691,30 +2255,12 @@ function renderCustomize() {
 
 function renderCustomPreview() {
   if (!customPreview) customPreview = new Preview($('customPreview'));
+  // Preview wears the selected item for the open tab, equipped for others.
   const skin = customTab === 'skins' ? SKINS[customIdx] : skinById(save.equippedSkin);
-  const { group, animations } = cloneModel(skin.model);
-  const bb = modelBBox(skin.model);
-  const h = bb.max.y - bb.min.y;
-  const s = 1.72 / h;
-  group.scale.setScalar(s);
-  group.position.y = -bb.min.y * s;
-  brightenMaterials(group);
-  if (skin.tint !== null) {
-    const tintCol = new THREE.Color(skin.tint);
-    group.traverse((o: any) => {
-      if (o.isMesh && o.material?.color) o.material.color.multiply(tintCol);
-    });
-  }
-  const holder = new THREE.Group();
-  holder.add(group);
-  // hold the equipped gun so the preview matches in-game
-  const gunGroup = buildGunGroup(gunById(save.equipped));
-  gunGroup.position.set(0.34, 1.32, 0.42);
-  holder.add(gunGroup);
-  const mixer = new THREE.AnimationMixer(group);
-  const clipName = customTab === 'emotes' ? EMOTES[customIdx].clip : 'holding-both';
-  const clip = animations.find(c => c.name === clipName) || animations.find(c => c.name === 'idle');
-  if (clip) mixer.clipAction(clip).play();
+  const outfitId = customTab === 'outfits' ? OUTFITS[customIdx].id : save.equippedOutfit;
+  const gearId = customTab === 'gear' ? GEAR[customIdx].id : save.equippedGear;
+  const clipName = customTab === 'emotes' ? EMOTES[customIdx].clip : '';
+  const { holder, mixer } = buildCharacter(skin, outfitId, gearId, gunById(save.equipped), clipName);
   customPreview.setObject(holder, mixer);
   customPreview.start();
 }
@@ -1805,7 +2351,7 @@ function showRoleSpinner(final: Role, onDone: () => void) {
     spinTimers.push(setTimeout(() => {
       txt.textContent = seq[i].toUpperCase();
       txt.className = seq[i];
-      sfx.tick();
+      sfx.tick(0.8 + (at / SPIN_MS) * 0.7);
     }, at));
   });
   // reveal at exactly 6 seconds
@@ -1815,7 +2361,7 @@ function showRoleSpinner(final: Role, onDone: () => void) {
     win.classList.toggle('lockedHider', final === 'hider');
     win.classList.toggle('lockedSeeker', final === 'seeker');
     $('roleSpinHint').textContent = final === 'hider' ? 'Hide well. Fight back at night.' : 'Wait for night, then hunt.';
-    sfx.lock();
+    sfx.reveal(final);
     vibrate(60);
   }, SPIN_MS));
   spinTimers.push(setTimeout(() => {
@@ -1919,18 +2465,18 @@ function wireUI() {
     if (!save.owned.includes(gun.id)) return;
     save.equipped = gun.id;
     storeSave(save);
-    sfx.click();
+    sfx.equip();
     renderShop();
   };
   $('btnBuyGun').onclick = () => {
     const gun = GUNS[shopIdx];
     const left = tryBuy(save.coins, gun.price, save.owned, gun.id);
-    if (left === null) { shopToast('Not enough coins yet — win or lose, every game pays.'); return; }
+    if (left === null) { sfx.error(); shopToast('Not enough coins yet — win or lose, every game pays.'); return; }
     save.coins = left;
     save.owned.push(gun.id);
     save.equipped = gun.id;
     storeSave(save);
-    sfx.coin();
+    sfx.buy();
     vibrate(40);
     shopToast(`${gun.name} unlocked and equipped.`);
     renderShop();
@@ -1940,9 +2486,7 @@ function wireUI() {
   document.querySelectorAll('#customTabs .customTab').forEach(el => {
     (el as HTMLElement).onclick = () => {
       customTab = (el as HTMLElement).dataset.tab as CustomTab;
-      customIdx = customTab === 'emotes'
-        ? Math.max(0, EMOTES.findIndex(e => e.id === save.equippedEmote))
-        : Math.max(0, SKINS.findIndex(k => k.id === save.equippedSkin));
+      customIdx = Math.max(0, customItems().findIndex(it => it.id === customEquipped()));
       sfx.click();
       renderCustomize();
     };
@@ -1965,18 +2509,19 @@ function wireUI() {
     sfx.click(); renderCustomize();
   };
   $('btnEquipCustom').onclick = () => {
-    if (customTab !== 'skins' && customTab !== 'emotes') return;
     const item = customItems()[customIdx];
-    const ownedList = customTab === 'emotes' ? save.ownedEmotes : save.ownedSkins;
+    const ownedList = customOwned();
     if (!ownedList.includes(item.id)) {
       const left = tryBuy(save.coins, item.price, ownedList, item.id);
-      if (left === null) return;
+      if (left === null) { sfx.error(); return; }
       save.coins = left;
       ownedList.push(item.id);
-      sfx.coin();
+      sfx.buy();
       vibrate(40);
-    } else sfx.click();
+    } else sfx.equip();
     if (customTab === 'emotes') save.equippedEmote = item.id;
+    else if (customTab === 'outfits') save.equippedOutfit = item.id;
+    else if (customTab === 'gear') save.equippedGear = item.id;
     else save.equippedSkin = item.id;
     storeSave(save);
     renderCustomize();
@@ -2091,7 +2636,7 @@ function wireUI() {
       game.phase = 'lobby';
       openScreen('lobby');
       refreshLobby();
-      net.send('host', { t: 'hello', pref: '', gun: save.equipped, skin: save.equippedSkin });
+      net.send('host', { t: 'hello', pref: '', gun: save.equipped, skin: save.equippedSkin, outfit: save.equippedOutfit, gear: save.equippedGear });
     } catch (e: any) {
       $('netStatus').textContent = e.message || 'Could not join.';
     }
@@ -2137,7 +2682,7 @@ function wireUI() {
 // ============================== Net handlers ==============================
 function wireNet() {
   net.onGuestJoin = (id) => {
-    lobbyHumans.set(id, { name: '', pref: 'hider', gun: 'scout', skin: 'classic', ready: false });
+    lobbyHumans.set(id, { name: '', pref: 'hider', gun: 'scout', skin: 'classic', outfit: 'none', gear: 'none', ready: false });
     refreshLobby();
     broadcastLobby();
     sfx.coin();
@@ -2161,10 +2706,12 @@ function wireNet() {
   net.onMessage = (fromId, msg: NetMsg) => {
     if (mode === 'host') {
       if (msg.t === 'hello') {
-        const h = lobbyHumans.get(fromId) || { name: '', pref: 'hider', gun: 'scout', skin: 'classic', ready: false };
+        const h = lobbyHumans.get(fromId) || { name: '', pref: 'hider', gun: 'scout', skin: 'classic', outfit: 'none', gear: 'none', ready: false };
         h.pref = msg.pref === 'seeker' ? 'seeker' : 'hider';
         h.gun = msg.gun;
         h.skin = msg.skin || 'classic';
+        h.outfit = msg.outfit || 'none';
+        h.gear = msg.gear || 'none';
         lobbyHumans.set(fromId, h);
         refreshLobby();
         broadcastLobby();
@@ -2194,11 +2741,12 @@ function wireNet() {
       game.phase = 'hide';
       game.phaseEndsAt = nowS() + msg.phaseEndsIn;
       game.winner = '';
+      sunsetWarned = false;
       const me = localActor();
       hideAllScreens();
       showRoleSpinner(me?.role ?? 'hider', () => {
         showGameUI();
-        centerMsg(me?.role === 'seeker' ? 'Wait for night, then hunt.' : 'RUN AND HIDE. 30 seconds.', 3600);
+        centerMsg(me?.role === 'seeker' ? 'TARGET RANGE: shoot targets for bonus coins.' : 'RUN AND HIDE. 30 seconds.', 4200);
       });
     } else if (msg.t === 'state') {
       game.phase = msg.phase;
@@ -2254,6 +2802,21 @@ function wireNet() {
       sfx.infect(); damageFlash(); vibrate([70, 60, 140]);
     } else if (msg.t === 'hurt') {
       sfx.hurt(); damageFlash(); vibrate(90);
+    } else if (msg.t === 'rangehit') {
+      rangeCooldownUntil[msg.idx] = nowS() + 1.15;
+      const shooter = game.actors.find(x => x.id === msg.id);
+      if (shooter) {
+        shooter.rangeScore = msg.total; shooter.rangeHits = msg.hits; shooter.rangeStreak = msg.streak;
+        if (shooter.isLocal) {
+          showHitmarker(msg.points >= 8);
+          sfx.rangeHit(msg.points, msg.streak);
+          if (msg.bonus > 0) centerMsg(`STREAK BONUS +${msg.bonus}`, 1300);
+          updateRangeHud();
+        }
+      }
+    } else if (msg.t === 'rangemiss') {
+      const me = localActor();
+      if (me) { me.rangeStreak = 0; updateRangeHud(); }
     } else if (msg.t === 'end') {
       game.phase = 'end';
       game.winner = msg.winner;
@@ -2272,7 +2835,7 @@ function buildGuestRoster(roster: any[]) {
   for (const a of game.actors) a.dispose();
   game.actors = [];
   roster.forEach((r, i) => {
-    const a = new Actor(r.id, r.id === game.localId ? 'You' : r.name, r.isBot, i, skinById(r.skin || 'classic'));
+    const a = new Actor(r.id, r.id === game.localId ? 'You' : r.name, r.isBot, i, skinById(r.skin || 'classic'), r.outfit || 'none', r.gear || 'none');
     a.isLocal = r.id === game.localId;
     a.setRole(r.role);
     a.setGun(gunById(r.gun));
@@ -2289,6 +2852,7 @@ let lastT = performance.now() / 1000;
 let guestInputAt = 0;
 let guestPendingFire = false;
 let guestPendingJump = false;
+let lastDryClick = 0;
 function loop() {
   requestAnimationFrame(loop);
   const now = performance.now() / 1000;
@@ -2296,6 +2860,39 @@ function loop() {
   lastT = now;
 
   const inGame = game.phase === 'hide' || game.phase === 'hunt' || game.phase === 'end';
+  (window as any).__msPhase = game.phase;
+  {
+    const meA = localActor();
+    const lampProx = meA && world ? litAmount(world, meA.pos) : 0;
+    updateAmbience(game.nightT, lampProx);
+    // footsteps: local stride + nearby actors (spatial, subtle)
+    if (inGame && !spinnerActive) {
+      for (const a of game.actors) {
+        if (!a.alive || !a.moving) continue;
+        const grounded = a.pos.y <= groundHeightAt(world, a.pos.x, a.pos.z) + 0.05;
+        if (!grounded) continue;
+        const stride = a.sprinting ? 3.4 : 2.6;
+        (a as any)._stepAcc = ((a as any)._stepAcc || 0) + dt * (a.sprinting ? 7.4 : 4.9);
+        if ((a as any)._stepAcc > stride) {
+          (a as any)._stepAcc = 0;
+          if (a.isLocal) sfx.footstep(a.crouching ? 0.025 : 0.065);
+          else if (meA) {
+            const d = meA.pos.distanceTo(a.pos);
+            if (d < 17) {
+              const to = new THREE.Vector3().subVectors(a.pos, meA.pos);
+              const ang = angleDiff(Math.atan2(to.x, to.z), look.yaw);
+              sfx.footstep(0.07 * Math.exp(-d / 9), Math.sin(ang) * -0.8);
+            }
+          }
+        }
+      }
+      // dry click when trying to fire during reload
+      if (fireQueued && meA && meA.alive && now < meA.nextShotAt &&
+          (game.phase === 'hunt' || (game.phase === 'hide' && meA.role === 'seeker'))) {
+        if (now - lastDryClick > 0.22) { lastDryClick = now; sfx.dryClick(); }
+      }
+    }
+  }
   if (inGame) {
     const me = localActor();
     if (mode === 'guest') {
@@ -2325,6 +2922,11 @@ function loop() {
         a.pos.lerp(a.netPos, k);
         if (!a.isLocal) a.yaw = turnToward(a.yaw, a.netYaw, dt * 10);
       }
+      if (game.phase === 'hide' && game.phaseEndsAt - now < 6.2 && !sunsetWarned) {
+        sunsetWarned = true;
+        sfx.sunsetWarn();
+        centerMsg('Sunset… seekers release soon.', 2400);
+      }
       if (game.phase === 'end') game.nightT = Math.max(0, game.nightT - dt / 4);
     } else if (!spinnerActive) {
       if (me) me.input = readLocalInput();
@@ -2337,6 +2939,10 @@ function loop() {
     game.nightT = 0.12 + 0.1 * Math.sin(now * 0.11);
   }
   world.setNight(game.nightT);
+  world.update(now, dt);
+  updateRangeTargets();
+  updateRangeHud();
+  document.body.style.setProperty('--nightTint', String(game.nightT * 0.32));
   if (game.phase === 'menu' || game.phase === 'lobby') return; // menu screens cover the city
   updateCamera(dt);
   updateEffects(now, dt);
@@ -2364,6 +2970,8 @@ function loop() {
 // Debug/testing hooks (harmless in production)
 (window as any).__ms = {
   game, save, settings, startRound, net, showRoleSpinner, rebuildWorld, setMode: (m: GameMode) => { game.mode = m; renderModePicker(); },
+  look, localActor, setAiming: (v: boolean) => { aiming = v; }, fire: () => { fireQueued = true; },
+  audioState: () => ({ ctx: audioCtx?.state || 'none', amb: ambStarted, music: !!musicTimer }),
   setPhaseEndsIn: (s: number) => { game.phaseEndsAt = nowS() + s; },
   actors: () => game.actors.map(a => ({ name: a.name, role: a.role, hp: a.hp, alive: a.alive, x: +a.pos.x.toFixed(1), z: +a.pos.z.toFixed(1), bot: a.isBot, state: a.bot.state })),
 };

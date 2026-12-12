@@ -2,7 +2,8 @@
 // definition into a real arena — palette, prop density and building mix
 // change, while hide spots / patrol / lights / spawns stay valid.
 // Dawud's order (2026-12-12): no map picking — every round rolls a random
-// map from the unlocked pool. Locked defs join the pool when built.
+// map from the pool. All 6 maps are built and in the pool (2026-12-12
+// big upgrade: Snow Village, Beach Town, Moon Base with low gravity).
 
 export type MapId = 'city' | 'forest' | 'desert' | 'snow' | 'beach' | 'space';
 
@@ -23,6 +24,8 @@ export interface MapDef {
   extraTrees: number;       // extra trees scattered on blocks
   houseRatio: number;       // 0..1 chance a shop slot becomes a house
   towerScale: number;       // building height multiplier
+  gravity: number;          // 1 = Earth; Moon Base is floaty
+  treeTint: number;         // tree material tint (snowy / palm / alien)
 }
 
 export const MAPS: MapDef[] = [
@@ -34,7 +37,7 @@ export const MAPS: MapDef[] = [
     walkCols: [0xd8e2f0, 0xf2e3c9, 0xdcefe2, 0xf6dbe8],
     buildingTints: [0xffffff, 0xffe3c2, 0xd6ecff, 0xffd9e8, 0xd9ffd9, 0xfff3b0, 0xe4dcff],
     hedge: 0x1da653, skyDay: 0xbfe9ff, skyTop: 0x1f8fff,
-    treeScale: 1, extraTrees: 0, houseRatio: 0, towerScale: 1,
+    treeScale: 1, extraTrees: 0, houseRatio: 0, towerScale: 1, gravity: 1, treeTint: 0xffffff,
   },
   {
     id: 'forest', name: 'Forest Town', locked: false, border: '#2b9fff',
@@ -44,7 +47,7 @@ export const MAPS: MapDef[] = [
     walkCols: [0xc9b18c, 0xbfae94, 0xd8c9a8, 0xcbb894],
     buildingTints: [0xf2e3c9, 0xd9c9a8, 0xc9e8c9, 0xe8d9b0, 0xd6ecff, 0xf6e8d8, 0xcfe0c0],
     hedge: 0x146b32, skyDay: 0xc9f2d8, skyTop: 0x1f9e6e,
-    treeScale: 1.35, extraTrees: 26, houseRatio: 0.65, towerScale: 0.8,
+    treeScale: 1.35, extraTrees: 26, houseRatio: 0.65, towerScale: 0.8, gravity: 1, treeTint: 0xd8ffd8,
   },
   {
     id: 'desert', name: 'Desert Town', locked: false, border: '#ff9a1f',
@@ -54,28 +57,37 @@ export const MAPS: MapDef[] = [
     walkCols: [0xf6e8c9, 0xeed9ae, 0xf2dfba, 0xe8cf9e],
     buildingTints: [0xffe3c2, 0xf6d9ae, 0xffd2a0, 0xf2e3c9, 0xffe9d2, 0xf6cfa0, 0xfff0d8],
     hedge: 0xb07a2e, skyDay: 0xffe3b0, skyTop: 0x3fa9e0,
-    treeScale: 0.62, extraTrees: 0, houseRatio: 0.35, towerScale: 0.9,
+    treeScale: 0.62, extraTrees: 0, houseRatio: 0.35, towerScale: 0.9, gravity: 1, treeTint: 0xffe0b0,
   },
   {
-    id: 'snow', name: 'Snow Village', locked: true, border: '#b06bff',
-    desc: 'Coming soon — a frosty village under the northern lights.',
-    ground: 0xffffff, patchCols: [], walkCols: [], buildingTints: [],
-    hedge: 0xffffff, skyDay: 0xbfe9ff, skyTop: 0x1f8fff,
-    treeScale: 1, extraTrees: 0, houseRatio: 0, towerScale: 1,
+    id: 'snow', name: 'Snow Village', locked: false, border: '#b06bff',
+    desc: 'A frosty village under pale winter skies. Snowy trees, icy streets, cozy cabins.',
+    ground: 0xeef4fb,
+    patchCols: [0xdcecfb, 0xc9e2f7, 0xe6f2ff, 0xbcd9f5],
+    walkCols: [0xd4e2f0, 0xc9d9ec, 0xe2ecf7, 0xc2d6ee],
+    buildingTints: [0xf2e3c9, 0xd9e6f5, 0xf6d9d9, 0xd9f0e2, 0xe8dcff, 0xfff0d8, 0xd6ecff],
+    hedge: 0x9fc6e8, skyDay: 0xd8ecff, skyTop: 0x6fb3e8,
+    treeScale: 1.1, extraTrees: 14, houseRatio: 0.8, towerScale: 0.75, gravity: 1, treeTint: 0xeaf6ff,
   },
   {
-    id: 'beach', name: 'Beach Town', locked: true, border: '#ff5964',
-    desc: 'Coming soon — palm trees, sand and sea breeze sniping.',
-    ground: 0xffffff, patchCols: [], walkCols: [], buildingTints: [],
-    hedge: 0xffffff, skyDay: 0xbfe9ff, skyTop: 0x1f8fff,
-    treeScale: 1, extraTrees: 0, houseRatio: 0, towerScale: 1,
+    id: 'beach', name: 'Beach Town', locked: false, border: '#ff5964',
+    desc: 'Sand, sea breeze and bright beach houses. Watch the open shoreline sight lines.',
+    ground: 0xf2dc9e,
+    patchCols: [0x3fd2c9, 0x35b8e8, 0xf6e3ae, 0x2fa8d8],
+    walkCols: [0xf6ecd2, 0xeedfb8, 0xf2e6c4, 0xe8d9ae],
+    buildingTints: [0xffffff, 0xffd9e8, 0xb8f0e8, 0xfff3b0, 0xd6ecff, 0xffd2a0, 0xd9ffd9],
+    hedge: 0x2fae7a, skyDay: 0xc9f2ff, skyTop: 0x1493e8,
+    treeScale: 0.9, extraTrees: 10, houseRatio: 0.55, towerScale: 0.8, gravity: 1, treeTint: 0xb8ffd8,
   },
   {
-    id: 'space', name: 'Moon Base', locked: true, border: '#22d3ee',
-    desc: 'Coming soon — low gravity hide and seek on the moon.',
-    ground: 0xffffff, patchCols: [], walkCols: [], buildingTints: [],
-    hedge: 0xffffff, skyDay: 0xbfe9ff, skyTop: 0x1f8fff,
-    treeScale: 1, extraTrees: 0, houseRatio: 0, towerScale: 1,
+    id: 'space', name: 'Moon Base', locked: false, border: '#22d3ee',
+    desc: 'Low gravity hide and seek on the moon. Floaty jumps, glowing crystals, Earth in the sky.',
+    ground: 0x8d8fa8,
+    patchCols: [0x6e7090, 0x9a7ee0, 0x5d5f7d, 0x22d3ee],
+    walkCols: [0xa8aac0, 0x9698b2, 0xb2b4c8, 0x8d8fa8],
+    buildingTints: [0xd8dcf0, 0xb8c4e8, 0xe8dcff, 0xc9f2e8, 0xf0e8ff, 0xd6ecff, 0xe8e8f5],
+    hedge: 0x4a4d6e, skyDay: 0x3a3f7a, skyTop: 0x0d1445,
+    treeScale: 0.7, extraTrees: 0, houseRatio: 0.25, towerScale: 0.9, gravity: 0.42, treeTint: 0x9a7ee0,
   },
 ];
 
