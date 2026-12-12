@@ -2,6 +2,8 @@
 
 ## Now
 - [ ] Phone playtest verdict from Dawud (fun? bot difficulty? FPS?)
+  Landscape rebuild (2026-12-12) needs his phone check: rotate overlay,
+  thumb reach on joystick/AIM/FIRE, banner art sizes.
   - Accept: he plays a full round in each mode on his phone and reports
     anything broken, too hard/easy, or laggy.
 - [ ] Tune bot difficulty per mode if needed (One Shot bots may feel deadly;

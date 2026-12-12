@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-12 — Landscape rebuild
+- Whole game is landscape now, rebuilt from Dawud's five ChatGPT landscape
+  designs: Home (left art panel, PLAY + mode cards + room buttons right,
+  Gun Shop / Customize / How To Play / Settings bottom row), Gun Shop
+  (spotlight stage art + rotating 3D gun, stat bars, 3x3 grid), Lobby
+  (room code + copy, MODE selector, MAP: Random static, 8 slots,
+  READY/START), Settings (two columns, OFF/ON vibration, labeled
+  Standard / Left-Hand / Big Buttons controls), Customize (podium
+  character, tabs, 4x2 grid, wide EQUIP). Spinner, How To Play, results
+  and in-game HUD/touch controls are landscape too (joystick bottom-left,
+  AIM/FIRE bottom-right; wider camera FOV on wide screens).
+- His fixes baked in: no baked coin pill behind the real coin counter
+  (counter is ours, top-right over empty art), no overlapping buttons,
+  nothing crossing borders — verified with headless-Chrome screenshots of
+  every screen at 844x390 plus an overflow audit. Grid cells show real
+  3D snapshots of each gun/skin instead of placeholder art.
+- Portrait phones show a "ROTATE YOUR PHONE" overlay instead of a broken
+  layout. Gameplay, modes, economy, multiplayer, spinner and random-map
+  logic unchanged.
+
 ## 2026-12-12 — Random map every round
 - Map picking removed: Map Selection screen, home MAP button and lobby map
   selector are gone (lobby shows MAP: Random). Every round — solo PLAY,

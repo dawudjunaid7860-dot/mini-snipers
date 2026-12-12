@@ -26,27 +26,47 @@ multiplayer the host's mode is authoritative and is sent to guests in the
 lobby and start messages; role changes (infection) sync in the 15Hz state
 broadcast.
 
-## Home screen + role spinner
+## Landscape UI (2026-12-12, Dawud's order)
+The whole game is LANDSCAPE now, rebuilt from his five ChatGPT landscape
+designs (Home, Gun Shop, Lobby, Settings, Customize). Every screen fits
+one landscape viewport with no scrolling: layouts are fluid grids sized
+in vh, verified by headless-Chrome screenshots at 844x390 (phone
+landscape) with an overflow audit — no button overlaps another or crosses
+a border. Portrait phones get a "ROTATE YOUR PHONE" overlay
+(`@media (orientation:portrait) and (pointer:coarse)`); desktop windows
+work landscape naturally.
+
 Standing rule (Dawud, 2026-12-11): use AI-generated art for UI in this
-game. The home screen matches his ChatGPT design image: hero banner
-cropped from that exact image (logo, tagline, character, day/night city)
-with the real coin counter laid over the pill baked into the art, giant
-glossy green PLAY button, GAME MODE glass panel (blue Night Hunt, red
-One Shot, purple Infected Night cards; selected card glows), blue CREATE
-ROOM + orange JOIN WITH CODE buttons, grey GUN SHOP / HOW TO PLAY /
-SETTINGS row. All buttons are real HTML/CSS in the same chunky glossy
-style — never a picture of a UI. No emojis anywhere.
+game. Art pieces are cropped from his exact design images
+(`src/art-home-left.jpg`, `src/art-*-banner.jpg`, `src/art-shop-stage.jpg`);
+all buttons/panels are real HTML/CSS in the same chunky glossy style —
+never a picture of a UI. No emojis anywhere. His fixes are baked in:
+there is NO baked coin pill in any art — the real coin counter sits
+top-right over empty background on every screen — and the lobby MAP row
+shows static "Random" text (no dropdown, no map picker).
+
+- **Home** — left art panel (logo, tagline, character, day/night city),
+  right column: record + coin counter, giant glossy PLAY, GAME MODE panel
+  (blue Night Hunt, red One Shot, purple Infected Night; selected card
+  glows), Create Room + Join With Code (join code row swaps into the room
+  buttons' place, never overlaps), bottom row Gun Shop / Customize /
+  How To Play / Settings.
+- **Spinner + gameplay** — spinner centered landscape (mode + random map
+  name, auto-slows, reveals at 6s, no button; logic unchanged). HUD:
+  HP/coins top-left, phase/timer top-center, gun/reload top-right,
+  killfeed left; touch joystick bottom-left thumb, AIM/FIRE/jump/crouch
+  bottom-right thumb (left-hand + big-button layouts mirror/enlarge).
+  Camera base FOV widens to 68 on wide screens (62 otherwise), scope zoom
+  divides from the same base.
 
 Flow (Dawud's order): pick game mode on the home screen, press PLAY,
 then a full-screen random spinner reveals HIDER or SEEKER (ease-out
-flips, tick sounds, pop on landing, tap to reveal early), then the round
-starts. Assignment decides the role first so balance is always 4 hiders
-/ 2 seekers; the spinner only reveals it and can never promise a role
-the assignment overrides. Solo: the player's role is a fair 50/50 spin
-and bots fill the rest. Multiplayer: host picks the mode, roles are
-assigned uniformly at random on the host, and every client (host and
-guests) runs the spinner when the match starts. The hide clock includes
-the spinner time, so nobody loses hiding time during the reveal.
+flips over 6 seconds, tick sounds, pop on landing, 1s beat, round starts
+automatically — no tap-to-reveal). Assignment decides the role first so
+balance is always 4 hiders / 2 seekers; the spinner only reveals it.
+Solo: fair 50/50 spin, bots fill. Multiplayer: host picks the mode,
+roles assigned on the host, every client spins at match start. The hide
+clock includes spinner time, so nobody loses hiding time.
 `spinRole` / `spinSequence` / `assignSeekers` in src/modes.ts stay
 unit-tested.
 
@@ -96,12 +116,13 @@ shadows off, menu renders preview only. If a phone dips under ~45fps,
 first levers are shadow map 1024 and fewer lamp point lights (see
 BACKLOG).
 
-## Screens (2026-12-11, from Dawud's ChatGPT designs)
+## Screens (landscape rebuild 2026-12-12, from Dawud's ChatGPT designs)
 Banner art for each screen is cropped from his design images
 (src/art-*-banner.jpg); panels/buttons are real HTML/CSS in the same chunky
 glossy style. No fake buttons: anything not built yet is labeled locked /
-coming soon (pistol + shotgun tabs, outfits + gear tabs, 2 shop grid
-cells).
+coming soon (pistol + shotgun tabs, outfits + gear tabs, 3 shop grid
+cells). Shop/customize grid cells show real 3D snapshots of each
+gun/skin (rendered once, cached as data URLs) — no placeholder art.
 
 - **Gun Shop** — 3D preview (own small renderer, spotlight pedestal,
   rotating Kenney blaster), stat bars derived from real gun data
