@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-12 — Death pose, hide scope, collisions, bright day start, bigger maps
+- Dead characters fall once and lay still where they fell (die clip no
+  longer loops; body frozen at death spot/facing, settles to ground).
+- Sniper scope works during hide phase for hiders and seekers (was
+  hunt-only for hiders); guns still unlock at night for hiders.
+- Collision pass: cones/traffic lights/snow mounds/craters solid,
+  collider shrink tightened to match visuals, sub-stepped movement so
+  sprinting can't tunnel through thin fences/barriers.
+- Rounds always start in bright daytime (nightT reset at round start;
+  stale night from the previous round/menu no longer carries over),
+  sunset in the last 6s of hide, full night for the hunt, sunrise at
+  the end; nightfall is time-based so low FPS can't delay it. Moon
+  Base day sky brightened.
+- Maps bigger: arena 60 -> 84 half-size with an outer ring of blocks,
+  avenues at ±60, 20 more buildings, 2 more rooftop garages (6 total),
+  more cars/crates/trees/cover, outer hide spots and patrol routes.
+  Hide 30s -> 35s, hunt 180s -> 210s for the larger arena.
+
 ## 2026-12-12 — Fixes: range drop, scope accuracy, instant fire, spinning, smart hiders, map pass, app icon
 - Target range sinks and disappears at hunt start (seekers released instantly, fresh next round, synced in multiplayer); scoped shots land exactly on the red dot (camera was offset right of the shot ray) and fire the instant FIRE/mouse is pressed; fixed characters spinning (torso lean accumulated every frame); AI hiders pick scored dark/covered spots, freeze crouched near seekers, relocate when shot at, and enemy name tags no longer show through walls; map pass grounded floating props (lit windows were off-facade, ramp rails had no posts, target discs floated), fixed person-scale (giant fence/crates/dumpsters, stretched buildings now true proportions with plinths), calmer palettes; Dawud's logo is now the favicon/apple-touch/PWA icon with a standalone landscape manifest.
 
