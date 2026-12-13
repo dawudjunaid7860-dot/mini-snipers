@@ -110,8 +110,11 @@ export function buildWorld(scene: THREE.Scene, mapId = 'room'): World {
   const highFx = new THREE.Group(); // glow sprites: hidden on Low
   group.add(highFx);
 
-  const std = (color: number, rough = 0.85, map?: THREE.Texture) =>
-    new THREE.MeshStandardMaterial(map ? { color, roughness: rough, metalness: 0, map } : { color, roughness: rough, metalness: 0 });
+  const std = (color: number, rough = 0.85, map?: THREE.Texture) => {
+    const m = new THREE.MeshStandardMaterial(map ? { color, roughness: rough, metalness: 0, map } : { color, roughness: rough, metalness: 0 });
+    m.envMapIntensity = 0.55; // soft reflections, not mirror chrome
+    return m;
+  };
 
   // ---------- textures ----------
   const woodTex = canvasTex(512, 512, (g, w, h) => {
@@ -212,7 +215,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'room'): World {
   }, 2, 2);
 
   // ---------- materials ----------
-  const matFloor = std(0xffffff, 0.72, woodTex);
+  const matFloor = std(0xffffff, 0.52, woodTex);
   const matWall = std(0xffffff, 0.95, wallTex);
   const matCeil = std(0xf2f6fb, 0.98);
   const matWhite = std(0xf7f9fc, 0.7);
@@ -410,6 +413,13 @@ export function buildWorld(scene: THREE.Scene, mapId = 'room'): World {
           float moonAmt = smoothstep(0.55, 0.95, nightT);
           col += vec3(0.96, 0.94, 0.85) * smoothstep(0.11, 0.085, moonD) * moonAmt;
           col -= vec3(0.10, 0.10, 0.12) * smoothstep(0.09, 0.05, distance(vUv * vec2(2.1,1.0), (moonPos + vec2(0.035, 0.02)) * vec2(2.1,1.0))) * moonAmt;
+          // soft day clouds drifting in the window sky
+          float cloud = 0.0;
+          for (int i = 0; i < 5; i++) {
+            vec2 cp = vec2(0.12 + 0.19 * float(i), 0.62 + 0.09 * hash(vec2(float(i), 4.0)));
+            cloud += smoothstep(0.16, 0.05, distance(vUv * vec2(2.1, 1.0), cp * vec2(2.1, 1.0)));
+          }
+          col = mix(col, vec3(1.0), clamp(cloud, 0.0, 0.85) * max(0.0, 1.0 - nightT * 1.4));
           // stars
           vec2 cell = floor(vUv * vec2(90.0, 44.0));
           float star = step(0.992, hash(cell)) * moonAmt;
@@ -1311,6 +1321,191 @@ export function buildWorld(scene: THREE.Scene, mapId = 'room'): World {
   addSphere(-32, 3.4, 28, 3.4, matRed, { collide: true });
   addSphere(-32, 3.4, 28, 3.44, matWhite, { sy: 0.32, cast: false });
 
+
+  // ---------- Room detail pass: string lights, LED strips, more toys ----------
+  // Wall trim: chair-rail stripe + crown molding so walls read as a
+  // real room, not flat planes.
+  for (const sd of [-1, 1]) {
+    addBox(0, 9.2, sd * (BOUNDS - 0.18), BOUNDS * 2, 0.55, 0.36, matWhite, { cast: false });
+    addBox(sd * (BOUNDS - 0.18), 9.2, 0, 0.36, 0.55, BOUNDS * 2, matWhite, { cast: false });
+    addBox(0, CEIL - 1.1, sd * (BOUNDS - 0.3), BOUNDS * 2, 1.5, 0.6, matWhite, { cast: false });
+    addBox(sd * (BOUNDS - 0.3), CEIL - 1.1, 0, 0.6, 1.5, BOUNDS * 2, matWhite, { cast: false });
+  }
+  // String lights sagging along the north + west walls: tiny colored
+  // bulbs that glow at night (instanced, one draw call).
+  const stringMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.35 });
+  {
+    const runs: [THREE.Vector3, THREE.Vector3][] = [
+      [new THREE.Vector3(-56, 25.5, -BOUNDS + 1.2), new THREE.Vector3(56, 25.5, -BOUNDS + 1.2)],
+      [new THREE.Vector3(-BOUNDS + 1.2, 25.5, -56), new THREE.Vector3(-BOUNDS + 1.2, 25.5, 40)],
+      [new THREE.Vector3(BOUNDS - 1.2, 25.5, -56), new THREE.Vector3(BOUNDS - 1.2, 25.5, 30)],
+    ];
+    for (const [a, b] of runs) {
+      const segs = 9;
+      for (let sg = 0; sg < segs; sg++) {
+        for (let i = 0; i <= 6; i++) {
+          const f = (sg + i / 6) / segs;
+          const p = a.clone().lerp(b, f);
+          p.y -= Math.sin((i / 6) * Math.PI) * 1.7;
+          inst('stringBulb', {
+            x: p.x, y: p.y - 0.45, z: p.z, sx: 0.42, sy: 0.55, sz: 0.42, ry: 0,
+            col: TOY_COLS[(sg * 7 + i) % TOY_COLS.length],
+          });
+        }
+      }
+    }
+    buildInstanced('stringBulb', stringMat, highFx, new THREE.SphereGeometry(0.62, 10, 8));
+  }
+  // LED strips: desk underside, headboard, wardrobe top — emissive
+  // bars that wash the wall at night.
+  const ledMats: THREE.MeshBasicMaterial[] = [];
+  function ledStrip(x: number, y: number, z: number, w: number, d: number, col: number) {
+    const m = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.25 });
+    ledMats.push(m);
+    const bar = new THREE.Mesh(unitBox, m);
+    bar.scale.set(w, 0.22, d);
+    bar.position.set(x, y, z);
+    highFx.add(bar);
+  }
+  ledStrip(44.6, 7.45, -16, 0.3, 25, 0x8a5cf6);       // under desk edge
+  ledStrip(-45, 14.65, -57.2, 21, 0.3, 0xff8fd8);     // headboard top
+  ledStrip(47.9, 24.2, 14, 0.3, 20, 0x22d3ee);        // wardrobe front top
+  ledStrip(-47.9, 9.85, 14, 0.3, 23, 0xffd23f);       // dresser front top
+
+  // Beanbag chair (west-center): squashed sphere + seat dent + seam.
+  {
+    const bean = new THREE.Group(); bean.position.set(-40, 0, -14); bean.rotation.y = 0.6; group.add(bean);
+    addSphere(0, 2.6, 0, 5.2, std(0x8a5cf6, 0.95), { parent: bean, sy: 0.62, sz: 1.08, collide: true, colH: 4.6 });
+    addSphere(0, 4.9, 0.4, 3.4, std(0x7a4ce0, 0.95), { parent: bean, sy: 0.42, cast: false });
+    const seam = new THREE.Mesh(new THREE.TorusGeometry(4.9, 0.16, 8, 36), std(0x6a3fd0, 0.9));
+    seam.rotation.x = Math.PI / 2; seam.position.y = 2.4; seam.scale.y = 1.08; bean.add(seam);
+    hideAt(-40, 0, -21.5);
+  }
+  // Stacking rings toy (NE floor): cone post + rainbow torus rings.
+  {
+    const g2 = new THREE.Group(); g2.position.set(33, 0, -35); group.add(g2);
+    addCyl(0, 0.5, 0, 4.4, 4.8, 1.0, matYellow, { parent: g2, collide: true, colH: 6.4 });
+    addCyl(0, 3.6, 0, 0.55, 0.8, 6.4, matWhite, { parent: g2 });
+    const ringCols = [0xe84855, 0xff8c42, 0xffd23f, 0x3ecf5e, 0x2b7de0, 0x8a5cf6];
+    ringCols.forEach((c, i) => {
+      const r = 3.9 - i * 0.48;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.78, 12, 30), std(c, 0.6));
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 1.55 + i * 1.18;
+      ring.castShadow = true; ring.receiveShadow = true;
+      g2.add(ring);
+    });
+    addSphere(0, 8.6, 0, 1.15, matRed, { parent: g2 });
+    hideAt(33, 0, -42);
+  }
+  // Xylophone (north-center floor): rainbow bars on a frame + mallets.
+  {
+    const g2 = new THREE.Group(); g2.position.set(-13, 0, -37); g2.rotation.y = -0.35; group.add(g2);
+    addBox(0, 0.55, 0, 15, 1.1, 6.4, matWoodMid, { parent: g2, rounded: 0.3, collide: true, colH: 2.0 });
+    for (let i = 0; i < 8; i++) {
+      addBox(-6.1 + i * 1.75, 1.35, 0, 1.45, 0.5, 5.6 - i * 0.42, toyMat(i), { parent: g2, rounded: 0.16, cast: false });
+    }
+    for (const s of [-1, 1]) {
+      const mallet = addCyl(s * 3.4, 1.9, 4.6, 0.22, 0.22, 6.4, matWoodLight, { parent: g2, rotX: Math.PI / 2.25, rotY: s * 0.4, cast: false });
+      void mallet;
+      addSphere(s * 4.6, 2.5, 7.4, 0.85, matRed, { parent: g2, cast: false });
+    }
+    hideAt(-13, 0, -44);
+  }
+  // Road play mat (SE floor): printed roads for toy cars.
+  {
+    const roadTex = canvasTex(512, 512, (g, w, h) => {
+      g.fillStyle = '#7ec850'; g.fillRect(0, 0, w, h);
+      speckle(g, w, h, 2600, ['#6ab840', '#8fd65e'], 3, 3, rng);
+      g.fillStyle = '#4a4f5a';
+      g.fillRect(0, h * 0.42, w, h * 0.16); g.fillRect(w * 0.42, 0, w * 0.16, h);
+      g.strokeStyle = '#ffffff'; g.lineWidth = 6; g.setLineDash([26, 22]);
+      g.beginPath(); g.moveTo(0, h * 0.5); g.lineTo(w, h * 0.5); g.stroke();
+      g.beginPath(); g.moveTo(w * 0.5, 0); g.lineTo(w * 0.5, h); g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = '#3fa9e0'; g.beginPath(); g.ellipse(w * 0.18, h * 0.18, 62, 44, 0.4, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#e84855'; g.fillRect(w * 0.74, h * 0.08, 74, 58);
+      g.fillStyle = '#ffd23f'; g.beginPath();
+      g.moveTo(w * 0.71, h * 0.08); g.lineTo(w * 0.815, h * 0.005); g.lineTo(w * 0.92, h * 0.08); g.fill();
+    });
+    const mat = new THREE.Mesh(new THREE.BoxGeometry(30, 0.12, 30), std(0xffffff, 0.96, roadTex));
+    mat.position.set(24, 0.06, 32);
+    mat.rotation.y = 0.06;
+    mat.receiveShadow = true;
+    group.add(mat);
+  }
+  // Plush elephant (east-center): body, head, trunk, big ears.
+  {
+    const el = new THREE.Group(); el.position.set(30, 0, -1); el.rotation.y = -2.2; group.add(el);
+    const grey = std(0x9fb4cc, 0.95, furTex);
+    addSphere(0, 3.4, 0, 3.9, grey, { parent: el, sy: 0.95, sz: 1.15, collide: true, colH: 6.8 });
+    addSphere(0, 5.0, 4.4, 2.9, grey, { parent: el });
+    for (const s of [-1, 1]) {
+      addSphere(s * 2.9, 5.2, 3.9, 2.1, std(0xffc4d6, 0.95), { parent: el, sx: 0.32, sy: 1.05, sz: 0.9 });
+      addSphere(s * 1.15, 5.7, 6.9, 0.34, matBlack, { parent: el, cast: false });
+      addCyl(s * 2.2, 1.5, 2.4, 1.15, 1.3, 3.0, grey, { parent: el });
+      addCyl(s * 2.2, 1.5, -2.6, 1.15, 1.3, 3.0, grey, { parent: el });
+    }
+    // trunk: three descending segments curling forward
+    addCyl(0, 4.2, 7.2, 0.85, 1.0, 3.4, grey, { parent: el, rotX: 0.5 });
+    addCyl(0, 2.2, 8.6, 0.6, 0.8, 3.0, grey, { parent: el, rotX: -0.25 });
+    addSphere(0, 0.95, 8.2, 0.62, grey, { parent: el });
+    hideAt(30, 0, 6.5);
+  }
+  // Toy rocket standing on the rug edge (east) + scattered picture books.
+  {
+    const rk = new THREE.Group(); rk.position.set(35, 0, 19); rk.rotation.y = 0.8; group.add(rk);
+    addCyl(0, 5.2, 0, 2.2, 2.5, 10.4, matWhite, { parent: rk, collide: true, colH: 13 });
+    addSphere(0, 11.6, 0, 2.2, matRed, { parent: rk, sy: 1.5 });
+    addSphere(0, 7.6, 2.35, 0.95, matBlue, { parent: rk, cast: false });
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      addBox(Math.sin(a) * 2.9, 1.9, Math.cos(a) * 2.9, 0.45, 3.8, 2.4, matRed, { parent: rk, rotY: a });
+    }
+    hideAt(35, 0, 25.5);
+  }
+  for (const [bx, bz, ry, c] of [[-26, -24, 0.4, 0xe84855], [18, -30, -0.7, 0x3ecf5e], [-34, 24, 1.1, 0x2b7de0], [6, 44, 0.2, 0xffd23f]] as const) {
+    addBox(bx, 0.45, bz, 7.5, 0.9, 9.5, std(c, 0.85), { rounded: 0.18, rotY: ry, collide: true, colH: 0.95 });
+    addBox(bx, 0.98, bz, 6.9, 0.22, 8.9, std(0xffffff, 0.95, pageTex), { rotY: ry, cast: false });
+  }
+  // Wall shelves with trophies + toy figures (west + east).
+  function wallShelf(x: number, y: number, z: number, ry: number) {
+    const g2 = new THREE.Group(); g2.position.set(x, y, z); g2.rotation.y = ry; group.add(g2);
+    addBox(0, 0, 1.6, 15, 0.7, 3.6, matWoodLight, { parent: g2, rounded: 0.15 });
+    for (const s of [-1, 1]) addBox(s * 6.2, -1.5, 1.0, 0.6, 2.6, 2.2, matWoodDark, { parent: g2, cast: false });
+    // trophy cup
+    addCyl(-4.6, 2.2, 1.6, 1.5, 0.9, 2.6, std(0xffc93f, 0.32), { parent: g2 });
+    addCyl(-4.6, 0.75, 1.6, 0.45, 0.7, 0.9, std(0xe8a81c, 0.35), { parent: g2, cast: false });
+    addBox(-4.6, 0.45, 1.6, 2.2, 0.35, 2.2, matWoodDark, { parent: g2, cast: false });
+    // mini figures + ball + plant
+    addSphere(0.4, 1.7, 1.6, 1.25, matTeal, { parent: g2 });
+    addSphere(0.4, 3.3, 1.6, 0.8, matYellow, { parent: g2, cast: false });
+    addSphere(3.6, 1.55, 1.6, 1.2, matRed, { parent: g2 });
+    addSphere(3.6, 1.55, 1.6, 1.24, matWhite, { parent: g2, sy: 0.34, cast: false });
+    addCyl(6.3, 1.1, 1.6, 1.05, 0.8, 1.7, std(0xc96f4a, 0.85), { parent: g2 });
+    addSphere(6.3, 2.9, 1.6, 1.35, matGreen, { parent: g2, sy: 1.15 });
+  }
+  wallShelf(-BOUNDS + 0.4, 13.5, -14, Math.PI / 2);
+  wallShelf(BOUNDS - 0.4, 12.5, -48, -Math.PI / 2);
+  // Dust motes drifting in the window light shaft (High/Medium fx).
+  const dustGeo = new THREE.BufferGeometry();
+  {
+    const n = 260;
+    const pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      pos[i * 3] = (rng() * 2 - 1) * 24;
+      pos[i * 3 + 1] = 1 + rng() * 17;
+      pos[i * 3 + 2] = -56 + rng() * 44;
+    }
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  }
+  const dustMat = new THREE.PointsMaterial({
+    color: 0xfff2c8, size: 0.32, transparent: true, opacity: 0.5,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+  const dust = new THREE.Points(dustGeo, dustMat);
+  highFx.add(dust);
+
   // ---------- TARGET RANGE: toy-block fort (south-center) ----------
   // Backstop wall plane stays at z=48.9 (range.ts hard-codes target
   // z=49.35, seekers spawn z=55.5 facing -Z). At hunt start the whole
@@ -1416,6 +1611,9 @@ export function buildWorld(scene: THREE.Scene, mapId = 'room'): World {
   group.add(moonLight.target);
   const amb = new THREE.AmbientLight(0xffffff, 0.24);
   group.add(amb);
+  const bounce = new THREE.PointLight(0xbfe0ff, 260, 95, 1.9);
+  bounce.position.set(0, 13, -44); // window daylight bounce into the room
+  group.add(bounce);
   const ceilLight = new THREE.PointLight(0xfff4dc, 900, 150, 1.9);
   ceilLight.position.set(0, CEIL - 4.5, 2);
   group.add(ceilLight);
@@ -1445,11 +1643,12 @@ export function buildWorld(scene: THREE.Scene, mapId = 'room'): World {
     sun.color.setHex(0xfff0d0).lerp(new THREE.Color(0xff8c42), Math.min(1, t * 1.7));
     sun.position.set(-14 - t * 26, 52 - t * 30, -95);
     moonLight.intensity = THREE.MathUtils.smoothstep(t, 0.55, 1) * 0.5;
-    hemi.intensity = 0.34 + dayAmt * 0.61;
+    hemi.intensity = 0.20 + dayAmt * 0.75;
     hemi.color.setHex(0xd8ecff).lerp(new THREE.Color(0x5a6cc8), t);
     hemi.groundColor.setHex(0x9a7a5a).lerp(new THREE.Color(0x2c2a4a), t);
-    amb.intensity = 0.13 + dayAmt * 0.11;
-    ceilLight.intensity = 150 + dayAmt * 750;
+    amb.intensity = 0.07 + dayAmt * 0.17;
+    ceilLight.intensity = 55 + dayAmt * 845;
+    bounce.intensity = 12 + dayAmt * 268;
     fanDomeMat.opacity = 0.45 + dayAmt * 0.5;
     shaftMat.opacity = 0.11 * Math.max(0, 1 - t * 1.6);
     const lampAmt = THREE.MathUtils.smoothstep(t, 0.35, 0.8);
@@ -1461,6 +1660,9 @@ export function buildWorld(scene: THREE.Scene, mapId = 'room'): World {
     tvLight.intensity = lampAmt * 260;
     monitorMat.color.setHex(0x2b4a8f).lerp(new THREE.Color(0x6fb3ff), lampAmt * 0.8);
     ceilStarMat.opacity = 0.18 + lampAmt * 0.82;
+    stringMat.opacity = 0.3 + lampAmt * 0.7;
+    for (const m of ledMats) m.opacity = 0.18 + lampAmt * 0.82;
+    dustMat.opacity = 0.55 * Math.max(0, 1 - t * 1.5);
   }
   world.setNight = (t: number) => { nightT = Math.min(1, Math.max(0, t)); applyEnvironment(); };
   world.setQuality = (level) => {
@@ -1473,6 +1675,8 @@ export function buildWorld(scene: THREE.Scene, mapId = 'room'): World {
   const tvCols = [0x35507a, 0x7a3550, 0x357a5a, 0x6a4bc4, 0x2b7de0];
   world.update = (time, dt) => {
     fanRotor.rotation.y += dt * 2.6;
+    dust.rotation.y = Math.sin(time * 0.05) * 0.04;
+    dust.position.y = Math.sin(time * 0.22) * 0.55;
     mobileSpin.rotation.y += dt * 0.45;
     // Clock: fast toy time so hands visibly move.
     secPivot.rotation.z = -time * (Math.PI * 2 / 12);

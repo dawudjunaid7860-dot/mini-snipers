@@ -1,6 +1,6 @@
 import './style.css';
 import artCoins from './art-coins.png';
-import homeArt from './art-home-left.jpg';
+import homeArt from './art-home.jpg';
 import shopStage from './art-shop-stage.jpg';
 import shopBanner from './art-shop-banner.jpg';
 import lobbyBanner from './art-lobby-banner.jpg';
@@ -25,6 +25,7 @@ import {
 // never rolls or picks a map any more). No weather indoors.
 import { Net, NetMsg } from './net';
 import { GameMode, ACTIVE_MODE, PLAYABLE_MODES, forceMode, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from './modes';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { AbilityId, abilityById, isAbilityId, assignAbilities, canUseAbility, useAbility, abilityActive, speedMultiplier, showsMarkers, shouldAiUseAbility, AbilityState } from './abilities';
 
 // ============================== DOM ==============================
@@ -360,6 +361,13 @@ document.body.appendChild(gradeOverlay);
 $('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
+// Soft studio reflections so plastic/wood/furniture read as real
+// materials instead of flat color. Intensity follows day/night.
+{
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.4;
+}
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 700);
 /**
  * Size everything from the CURRENT viewport — called once at boot
@@ -400,6 +408,7 @@ function rebuildWorld(_mapId?: string) {
   world = buildWorld(scene, ROOM_MAP);
   applyGraphics();
   world.setNight(game.nightT);
+  scene.environmentIntensity = 0.42 - game.nightT * 0.35;
 }
 function applyGraphics() {
   const p = graphicsPreset(settings.graphics);
@@ -540,6 +549,11 @@ class Actor {
   glint: THREE.Sprite;
   nameSprite: THREE.Sprite;
   flashlight: THREE.SpotLight;
+  flashCone: THREE.Mesh;
+  flashLens: THREE.Sprite;
+  flPitch = 0;      // smoothed flashlight pitch (beam glides with aim)
+  visualY = 0;      // smoothed render height (no step/ramp hopping)
+  visualYInit = false;
   marker: THREE.Sprite;
   visualYaw = 0; // smoothed facing for bots (no snap-turning)
   // net interpolation targets
@@ -577,6 +591,8 @@ class Actor {
     spottedAt: -99,                // hider: last time a seeker had eyes on me
     freezeUntil: 0,                // hider: stay frozen while watched
     skill: 0.75 + Math.random() * 0.45,
+    checkQueue: [] as THREE.Vector3[], // investigate: nearby spots to clear
+    lastVel: new THREE.Vector3(),       // target velocity estimate (lead aim)
   };
 
   skin: SkinDef = SKINS[0];
@@ -608,8 +624,20 @@ class Actor {
     const masked = (clipName: string, bones: string[]) => {
       const src = animations.find(c => c.name === clipName);
       if (!src) return null;
-      const clip = new THREE.AnimationClip(clipName + '-masked', src.duration,
-        src.tracks.filter(t => bones.some(b => t.name.startsWith(b + '.'))));
+      // Flatten root motion: the Kenney walk/sprint clips bounce the
+      // root bone up/down (and drift it), which read in-game as the
+      // character jumping nonstop while walking. Legs keep swinging;
+      // the body glides at a constant height, feet planted.
+      const tracks = src.tracks
+        .filter(t => bones.some(b => t.name.startsWith(b + '.')))
+        .map(t => {
+          if (t.name !== 'root.position') return t;
+          const vals = Float32Array.from(t.values as ArrayLike<number>);
+          const x0 = vals[0], y0 = vals[1], z0 = vals[2];
+          for (let i = 0; i + 2 < vals.length; i += 3) { vals[i] = x0; vals[i + 1] = y0; vals[i + 2] = z0; }
+          return new THREE.VectorKeyframeTrack(t.name, Array.from(t.times as ArrayLike<number>), Array.from(vals));
+        });
+      const clip = new THREE.AnimationClip(clipName + '-masked', src.duration, tracks);
       return this.mixer.clipAction(clip);
     };
     for (const n of ['idle', 'walk', 'sprint', 'fall']) {
@@ -664,11 +692,31 @@ class Actor {
     this.marker.position.y = 2.35;
     this.marker.visible = false;
     this.group.add(this.marker);
-    // seeker flashlight
-    this.flashlight = new THREE.SpotLight(0xfff2cc, 0, 34, 0.42, 0.5, 1.2);
-    this.flashlight.position.set(0, 1.15, 0);
+    // Seeker flashlight, mounted at the gun. Light + target + cone are
+    // children of the character group, so the beam moves WITH the
+    // character (position, facing, aim pitch) every frame.
+    this.flashlight = new THREE.SpotLight(0xfff2cc, 0, 40, 0.44, 0.55, 1.15);
+    this.flashlight.position.set(0.3, 1.02, 0.55);
     this.group.add(this.flashlight);
     this.group.add(this.flashlight.target);
+    // Visible beam cone (apex at the gun, opening forward +Z local).
+    const coneLen = 15;
+    const coneGeo = new THREE.ConeGeometry(Math.tan(0.44) * coneLen, coneLen, 24, 1, true);
+    coneGeo.rotateX(-Math.PI / 2);      // apex toward -Z, base +Z
+    coneGeo.translate(0, 0, coneLen / 2); // apex at origin
+    this.flashCone = new THREE.Mesh(coneGeo, new THREE.MeshBasicMaterial({
+      color: 0xffe9a8, transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
+    }));
+    this.flashCone.position.copy(this.flashlight.position);
+    this.flashCone.renderOrder = 5;
+    this.group.add(this.flashCone);
+    this.flashLens = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glintTexture(), color: 0xfff6c8, transparent: true, opacity: 0, depthWrite: false,
+    }));
+    this.flashLens.scale.setScalar(0.55);
+    this.flashLens.position.copy(this.flashlight.position);
+    this.group.add(this.flashLens);
     scene.add(this.group);
   }
 
@@ -715,9 +763,17 @@ class Actor {
   height(): number { return 1.72; }
 
   updateVisual(dt: number, time: number, nightT: number, local: Actor | null) {
+    // Smooth render height: ramps/steps/platform edges glide instead
+    // of snapping the body (and camera) up/down like a hop.
+    if (!this.visualYInit || Math.abs(this.pos.y - this.visualY) > 3.5) {
+      this.visualY = this.pos.y; this.visualYInit = true;
+    } else {
+      this.visualY += (this.pos.y - this.visualY) * (1 - Math.exp(-dt * 11));
+      if (Math.abs(this.pos.y - this.visualY) < 0.004) this.visualY = this.pos.y;
+    }
     if (this.alive) {
       this.deathYaw = null;
-      this.group.position.copy(this.pos);
+      this.group.position.set(this.pos.x, this.visualY, this.pos.z);
       // Smooth turning for bots/remotes; local player is instant.
       if (this.isLocal) this.visualYaw = this.yaw;
       else this.visualYaw = turnToward(this.visualYaw, this.yaw, dt * 7.5);
@@ -783,7 +839,7 @@ class Actor {
         // with m/s so feet plant instead of skating at any pace
         // (quiet walk, normal walk, sprint, speed-burst).
         low.timeScale = this.curLower === 'walk' || this.curLower === 'sprint'
-          ? THREE.MathUtils.clamp(this.speedNow / 3.6, 0.55, 2.1) : 1;
+          ? THREE.MathUtils.clamp(this.speedNow / 4.4, 0.42, 1.55) : 1;
       }
       // arms posed after mixer.update below
     }
@@ -804,15 +860,34 @@ class Actor {
       }
       if (this.headBone) this.headBone.rotation.copy(this.headBaseRot);
     }
-    // flashlight for seekers at night; FLASHLIGHT FLOOD = mega beam.
+    // Flashlight for seekers at night; FLASHLIGHT FLOOD = mega beam.
+    // The target is in CHARACTER-LOCAL space (forward = +Z): the old
+    // code wrote the world aim direction into the rotated group's
+    // local space, so the beam double-rotated and did not follow the
+    // character. Now it tracks movement + facing + aim pitch, with
+    // the pitch smoothed so the beam glides instead of snapping.
     const flood = this.ability === 'flood' && abilityActive(this.abilityState, time);
-    const fl = this.role === 'seeker' && this.alive ? nightT * (flood ? 520 : 160) : 0;
+    const fl = this.role === 'seeker' && this.alive ? nightT * (flood ? 560 : 190) : 0;
     this.flashlight.intensity = fl;
-    this.flashlight.distance = flood ? 62 : 34;
-    this.flashlight.angle = flood ? 0.72 : 0.42;
-    if (fl > 0) {
-      const d = this.aimDir(new THREE.Vector3());
-      this.flashlight.target.position.copy(d.multiplyScalar(flood ? 30 : 18)).add(new THREE.Vector3(0, 1.4, 0));
+    this.flashlight.distance = flood ? 66 : 40;
+    this.flashlight.angle = flood ? 0.72 : 0.44;
+    this.flPitch += (this.pitch - this.flPitch) * (1 - Math.exp(-dt * 14));
+    const beamLen = flood ? 30 : 18;
+    this.flashlight.target.position.set(
+      0.3,
+      1.02 + Math.sin(this.flPitch) * beamLen,
+      0.55 + Math.cos(this.flPitch) * beamLen,
+    );
+    const coneMat = this.flashCone.material as THREE.MeshBasicMaterial;
+    const coneOn = this.role === 'seeker' && this.alive && nightT > 0.25;
+    this.flashCone.visible = coneOn;
+    this.flashLens.visible = coneOn;
+    if (coneOn) {
+      coneMat.opacity = nightT * (flood ? 0.19 : 0.135);
+      const cs = flood ? 1.75 : 1;
+      this.flashCone.scale.set(cs, cs, flood ? 1.5 : 1);
+      this.flashCone.rotation.x = -this.flPitch;
+      (this.flashLens.material as THREE.SpriteMaterial).opacity = nightT * 0.85;
     }
     // ability marker over hiders for the local seeker who fired it
     let markerO = 0;
@@ -1293,6 +1368,8 @@ function startRound() {
   // only when they fire it, so it stays a surprise.
   const rolls = assignAbilities(seekers.map(a => a.id));
   for (const a of seekers) a.ability = rolls.get(a.id) || null;
+  seekerMemory.lastKnownAt = -99; seekerMemory.lastKnownBy = '';
+  seekerMemory.checked.clear();
   game.phase = 'hide';
   game.huntStartedAt = 0;
   game.nightT = 0; // round ALWAYS starts in bright daytime
@@ -1377,7 +1454,12 @@ function fireShot(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3): bo
     if (a.isBot && a.alive && a.role !== shooter.role && a.pos.distanceTo(shooter.pos) < 68) {
       a.bot.lastSeenPos.copy(shooter.pos);
       a.bot.lastSeenAt = now;
-      if (a.role === 'seeker' && a.bot.state !== 'engage') a.bot.state = 'investigate';
+      if (a.role === 'seeker' && a.bot.state !== 'engage') {
+        a.bot.state = 'investigate'; a.bot.checkQueue = [];
+        seekerMemory.lastKnown.copy(shooter.pos);
+        seekerMemory.lastKnownAt = now;
+        seekerMemory.lastKnownBy = a.id;
+      }
       else if (a.role === 'hider' && a.bot.state === 'hidden') {
         a.bot.peekAt = now + 5 + Math.random() * 6;
         if (a.pos.distanceTo(shooter.pos) < 24) a.bot.nextRelocateAt = Math.min(a.bot.nextRelocateAt || now + 2, now + 2);
@@ -1933,6 +2015,14 @@ function botCanSee(a: Actor, target: Actor, _now: number): boolean {
   // Dark + still + standing in cover = hard to spot; lit / moving /
   // aiming (glint) = easy.
   let range = 26 + lit * 44;
+  // Seeker flashlight: a hider inside the beam cone is lit up and
+  // spotted much farther; outside the cone the dark still hides them.
+  if (a.role === 'seeker' && game.nightT > 0.3) {
+    const toT = new THREE.Vector3().subVectors(target.pos, a.pos);
+    const beamAng = Math.abs(angleDiff(Math.atan2(toT.x, toT.z), a.yaw));
+    const pitchAng = Math.abs(Math.atan2(toT.y, Math.hypot(toT.x, toT.z)) - a.pitch);
+    if (beamAng < 0.46 && pitchAng < 0.5 && dist < 46) range = Math.max(range, 46);
+  }
   if (!target.moving) range *= 0.72;
   if (target.aiming) range *= 1.25;
   if (target.sprinting) range *= 1.15;
@@ -1952,10 +2042,18 @@ function angleDiff(a: number, b: number): number {
   return d;
 }
 
+function dist0(a: THREE.Vector3, b: THREE.Vector3): number { return a.distanceTo(b); }
 function botAimAndShoot(a: Actor, target: Actor, dt: number, now: number) {
   const eye = a.eyePos(new THREE.Vector3());
   const tp = target.eyePos(new THREE.Vector3());
   tp.y -= 0.25;
+  // Lead a moving target a little (bolt travel is instant, but the
+  // aim swing lags): competent, not aimbot — capped lead.
+  if (target.moving && dist0(tp, eye) > 12) {
+    const lead = Math.min(0.22, dist0(tp, eye) / 220);
+    tp.x += Math.sin(target.yaw) * target.speedNow * lead * (target.sprinting ? 1 : 0.6);
+    tp.z += Math.cos(target.yaw) * target.speedNow * lead * (target.sprinting ? 1 : 0.6);
+  }
   const to = new THREE.Vector3().subVectors(tp, eye);
   const dist = to.length();
   const desiredYaw = Math.atan2(to.x, to.z);
@@ -2008,6 +2106,14 @@ function relocateHider(a: Actor, threat: Actor | null, now: number, quiet: boole
  * seekers so they clear different ground instead of following each
  * other. Rooftops, alleys and shadow spots are all in the scored list.
  */
+// Shared seeker team memory: one seeker spotting/hearing a hider
+// sends the other to cut them off, and spots one seeker cleared are
+// skipped by the other for a while (no double-checking the same bed).
+const seekerMemory = {
+  lastKnown: new THREE.Vector3(), lastKnownAt: -99, lastKnownBy: '',
+  checked: new Map<string, number>(),
+};
+const spotKey = (v: THREE.Vector3) => `${Math.round(v.x)},${Math.round(v.y)},${Math.round(v.z)}`;
 function buildSeekerSweeps() {
   const seekers = game.actors.filter(a => a.isBot && a.role === 'seeker');
   if (!seekers.length) return;
@@ -2114,6 +2220,9 @@ function botThink(a: Actor, dt: number, now: number) {
       b.seenId = seen.id;
       b.lastSeenPos.copy(seen.pos);
       b.lastSeenAt = now;
+      seekerMemory.lastKnown.copy(seen.pos);
+      seekerMemory.lastKnownAt = now;
+      seekerMemory.lastKnownBy = a.id;
       const lit = litAmount(world, seen.pos);
       b.detect += dt * (0.6 + lit * 1.6 + (seen.moving ? 0.5 : 0)) * b.skill;
     } else {
@@ -2141,14 +2250,45 @@ function botThink(a: Actor, dt: number, now: number) {
     })) {
       activateAbility(a, now);
     }
-    if (b.state === 'investigate' && now - b.lastSeenAt < 16) {
-      const d = botNavigate(a, b.lastSeenPos, dt, a.pos.distanceTo(b.lastSeenPos) > 26);
+    // Teammate spotted/heard someone: cut toward that area instead of
+    // continuing a stale sweep on the far side of the room.
+    if (b.state !== 'investigate' && seekerMemory.lastKnownBy !== a.id
+      && now - seekerMemory.lastKnownAt < 9
+      && a.pos.distanceTo(seekerMemory.lastKnown) > 18) {
+      b.lastSeenPos.copy(seekerMemory.lastKnown);
+      b.lastSeenAt = seekerMemory.lastKnownAt;
+      b.state = 'investigate';
+      b.checkQueue = [];
+    }
+    if (b.state === 'investigate' && now - b.lastSeenAt < 20) {
+      const goal = b.checkQueue.length ? b.checkQueue[0] : b.lastSeenPos;
+      const d = botNavigate(a, goal, dt, a.pos.distanceTo(goal) > 26);
       if (d < 2.6) {
-        // Arrived: scan the area before resuming the sweep.
-        if (!b.scanUntil) b.scanUntil = now + 1.5;
+        // Arrived: scan (yaw + pitch, checking under/on furniture),
+        // then clear the nearest hide spots around the last-known
+        // position before resuming the sweep — hiders slip to the
+        // next cover, so check the cover, not just the point.
+        if (!b.scanUntil) {
+          b.scanUntil = now + 1.4;
+          if (!b.checkQueue.length) {
+            b.checkQueue = scoredHideSpots(world)
+              .map(c => c.spot)
+              .filter(sp => sp.distanceTo(b.lastSeenPos) < 26 && sp.distanceTo(b.lastSeenPos) > 3)
+              .slice(0, 3)
+              .map(sp => sp.clone());
+          }
+        }
         botStop(a);
         a.input.yaw += dt * 1.7 * b.veerSide;
-        if (now >= b.scanUntil) { b.state = 'sweep'; b.lastSeenAt = -99; b.scanUntil = 0; }
+        a.input.pitch = Math.sin(now * 1.6) * 0.32;
+        if (now >= b.scanUntil) {
+          b.scanUntil = 0;
+          if (b.checkQueue.length) {
+            seekerMemory.checked.set(spotKey(b.checkQueue[0]), now);
+            b.checkQueue.shift();
+            b.lastSeenAt = Math.max(b.lastSeenAt, now - 6); // keep investigating
+          } else { b.state = 'sweep'; b.lastSeenAt = -99; a.input.pitch = 0; }
+        }
       }
       return;
     }
@@ -2160,16 +2300,26 @@ function botThink(a: Actor, dt: number, now: number) {
     // Systematic sweep of hide spots; scan each on arrival.
     if (!b.sweep.length) buildSeekerSweeps();
     if (b.sweep.length) {
+      // Skip spots a teammate cleared in the last 40s.
+      let guard = 0;
+      while (guard++ < b.sweep.length) {
+        const cand = b.sweep[b.sweepIdx % b.sweep.length];
+        const at = seekerMemory.checked.get(spotKey(cand));
+        if (at === undefined || now - at > 40) break;
+        b.sweepIdx++;
+      }
       const spot = b.sweep[b.sweepIdx % b.sweep.length];
       const d = botNavigate(a, spot, dt, a.pos.distanceTo(spot) > 30);
       if (d < 2.3) {
         if (!b.scanUntil) b.scanUntil = now + 1.25;
         botStop(a);
         a.input.yaw += dt * 1.9 * (b.sweepIdx % 2 ? 1 : -1);
-        a.input.pitch = Math.sin(now * 0.9) * 0.08;
+        a.input.pitch = Math.sin(now * 1.3) * 0.34; // look under bed / up shelves
         if (now >= b.scanUntil) {
+          seekerMemory.checked.set(spotKey(spot), now);
           b.sweepIdx++;
           b.scanUntil = 0;
+          a.input.pitch = 0;
           // Occasionally re-check a patrol point between spots.
           if (b.sweepIdx % 4 === 3 && world.patrolPoints.length) {
             b.target.copy(world.patrolPoints[Math.floor(Math.random() * world.patrolPoints.length)]);
@@ -2195,6 +2345,14 @@ function botThink(a: Actor, dt: number, now: number) {
     && Math.abs(angleDiff(Math.atan2(a.pos.x - threat.pos.x, a.pos.z - threat.pos.z), threat.yaw)) < 0.4
     && hasLOS(world, threat.eyePos(new THREE.Vector3()), a.eyePos(new THREE.Vector3()));
   if (threatSeesMe) { b.spottedAt = now; b.freezeUntil = now + 1.6; }
+  // In a seeker's flashlight beam: if it's centered on me I'm lit —
+  // slip away when it sweeps off; if it's just clipping me, freeze.
+  let inBeam = false;
+  if (threat && threat.role === 'seeker' && game.nightT > 0.3 && threatDist < 44) {
+    const beamAng = Math.abs(angleDiff(Math.atan2(a.pos.x - threat.pos.x, a.pos.z - threat.pos.z), threat.yaw));
+    inBeam = beamAng < 0.44 && hasLOS(world, threat.eyePos(new THREE.Vector3()), a.eyePos(new THREE.Vector3()));
+    if (inBeam) { b.spottedAt = now; b.freezeUntil = Math.max(b.freezeUntil, now + 0.9); }
+  }
 
   if (b.state === 'flee') {
     // Quiet relocate = slow walk, preferring shadow: if the direct
@@ -2251,7 +2409,7 @@ function botThink(a: Actor, dt: number, now: number) {
   // or the spot went stale: relocate quietly while unwatched.
   const heardShots = now - b.lastSeenAt < 1.4 && b.lastSeenPos.distanceTo(a.pos) < 27;
   const wasSpotted = now - b.spottedAt < 7 && now - b.spottedAt > 1.8;
-  if ((heardShots && !threatSeesMe) || wasSpotted
+  if ((heardShots && !threatSeesMe) || wasSpotted || (inBeam && !threatLooking)
     || (now >= b.nextRelocateAt && b.nextRelocateAt > 0 && threatDist > 32)) {
     relocateHider(a, threat, now, true);
     b.spottedAt = -99;
@@ -2498,7 +2656,7 @@ function updateCamera(dt: number) {
       const camDist = toCam.length();
       const hit = raycastWorld(world, head, toCam.clone().normalize(), camDist);
       if (hit < camDist) desired.copy(head).addScaledVector(toCam.normalize(), Math.max(0.6, hit - 0.3));
-      camera.position.lerp(desired, Math.min(1, dt * 14));
+      camera.position.lerp(desired, 1 - Math.exp(-dt * 13));
       const aim = aimDirection(target.yaw, target.pitch);
       camera.lookAt(head.x + aim.x * 24, head.y + aim.y * 24, head.z + aim.z * 24);
       if (Math.abs(camera.fov - 62) > 0.1) { camera.fov = 62; camera.updateProjectionMatrix(); }
@@ -2516,6 +2674,7 @@ function updateCamera(dt: number) {
   $('crosshair').style.opacity = scoped ? '0' : '1';
 
   const head = me.eyePos(new THREE.Vector3());
+  head.y = me.visualY + 1.55; // glide with the smoothed body, no hop
   const aim = aimDirection(look.yaw, look.pitch);
   const dir = new THREE.Vector3(aim.x, aim.y, aim.z);
   if (scoped) {
@@ -2545,7 +2704,7 @@ function updateCamera(dt: number) {
     const camDist = toCam.length();
     const hit = raycastWorld(world, head, toCam.clone().normalize(), camDist);
     if (hit < camDist) desired.copy(head).addScaledVector(toCam.normalize(), Math.max(0.6, hit - 0.3));
-    camera.position.lerp(desired, Math.min(1, dt * 18));
+    camera.position.lerp(desired, 1 - Math.exp(-dt * 16));
     // Converge on the exact impact point: crosshair center = where
     // the shot will land, even from the third-person camera.
     camera.lookAt(shotImpact(me, head, dir).end);
@@ -2618,6 +2777,7 @@ const GUN_SVG = `<svg viewBox="0 0 48 24" aria-hidden="true"><path d="M3 13h25l3
 const COIN_SVG = `<img class="coinIcon coinArt" src="${artCoins}" alt="" aria-hidden="true" draggable="false" />`;
 // Home screen hero art: cropped from Dawud's ChatGPT design image.
 ($('heroArt') as HTMLImageElement).src = homeArt;
+($('homeBg') as HTMLImageElement).src = homeArt;
 ($('shopStage') as HTMLImageElement).src = shopStage;
 ($('shopBanner') as HTMLImageElement).src = shopBanner;
 ($('lobbyBanner') as HTMLImageElement).src = lobbyBanner;
@@ -3868,5 +4028,11 @@ function loop() {
     abilityUsed: a.abilityUsed, ability: a.abilityUsed ? a.ability : null,
     hideSpot: [+a.bot.hideSpot.x.toFixed(1), +a.bot.hideSpot.y.toFixed(1), +a.bot.hideSpot.z.toFixed(1)],
     hideScore: a.bot.hideScore,
+    visualY: +a.visualY.toFixed(3),
+    flash: (() => { const v = new THREE.Vector3(); a.flashlight.target.getWorldPosition(v);
+      const p = new THREE.Vector3(); a.flashlight.getWorldPosition(p);
+      return { on: a.flashlight.intensity > 0, cone: a.flashCone.visible,
+        from: [+p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1)],
+        to: [+v.x.toFixed(1), +v.y.toFixed(1), +v.z.toFixed(1)] }; })(),
   })),
 };

@@ -9,7 +9,7 @@
 // other, so spots are strong but not predictable.
 
 import * as THREE from 'three';
-import { World, raycastWorld, litAmount } from './world';
+import { World, raycastWorld, litAmount, hasLOS } from './world';
 
 export interface HideSpotScore {
   spot: THREE.Vector3;
@@ -89,6 +89,11 @@ export function scoreHideSpot(
   let distance = Math.min(1, spawnDist / 75) * 18; // 120-unit room
   if (opts.threat) {
     distance += Math.min(1, spot.distanceTo(opts.threat) / 45) * 15;
+    // A spot the threat can SEE right now is a trap, however dark or
+    // far: hiders relocating must break line of sight, not just add
+    // distance. (Flashlight beam = the seeker's facing cone.)
+    const threatEye = new THREE.Vector3(opts.threat.x, opts.threat.y + 1.55, opts.threat.z);
+    if (hasLOS(world, threatEye, eye)) distance -= 22;
   }
   if (opts.from) {
     // Must actually reach it during the 35s hide phase (furniture

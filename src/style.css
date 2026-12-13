@@ -43,49 +43,32 @@ img{user-select:none;-webkit-user-drag:none}
 .headSpacer{width:124px;flex:0 0 auto}
 .screenBtnRow{display:grid;grid-template-columns:1fr 1fr;gap:14px;flex:0 0 clamp(50px,calc(var(--u)*14),68px)}
 
-/* ================= Home ================= */
-.homeGrid{max-width:1240px;height:100%;margin:0 auto;display:grid;grid-template-columns:minmax(270px,41%) 1fr;grid-template-rows:minmax(0,1fr) auto;gap:10px 14px}
-.homeArt{border:3px solid rgba(120,180,255,.6);border-radius:24px;overflow:hidden;box-shadow:0 16px 34px rgba(0,0,0,.5);min-height:0}
-.homeArt img{width:100%;height:100%;object-fit:cover;object-position:center 38%;display:block}
-.homeRight{display:flex;flex-direction:column;overflow:hidden;gap:clamp(6px,calc(var(--u)*1.8),12px);min-height:0;min-width:0;position:relative}
-.homeTopRow{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:0 0 auto}
-#menuRecord{font-size:13px;font-weight:900;color:#9fd0ff;letter-spacing:.4px;text-shadow:0 2px 0 rgba(0,0,0,.5);white-space:nowrap}
-.homeTopRow .coinPill{height:42px;min-width:112px}
-.playBtn{flex:0 0 clamp(56px,calc(var(--u)*15.5),92px);display:flex;align-items:center;justify-content:center;gap:16px;border:4px solid #0d3d12;border-radius:999px;background:linear-gradient(180deg,#a6f750 0%,#5ee81e 42%,#37c40c 100%);color:#fff;font-family:"Arial Black","Avenir Next",system-ui,sans-serif;font-size:clamp(34px,calc(var(--u)*9.5),56px);font-weight:900;letter-spacing:2px;cursor:pointer;text-shadow:0 3px 0 rgba(13,61,18,.85);box-shadow:0 7px 0 #1d7a08,0 14px 26px rgba(0,0,0,.5),inset 0 3px 0 rgba(255,255,255,.75),inset 0 -8px 14px rgba(20,110,0,.45);transition:transform .08s,box-shadow .08s,filter .08s}
-.playBtn:hover{filter:brightness(1.06)}
-.playBtn:active{transform:translateY(5px);box-shadow:0 2px 0 #1d7a08,inset 0 3px 0 rgba(255,255,255,.75)}
-.playIcon{width:.9em;height:.9em;filter:drop-shadow(0 3px 0 rgba(13,61,18,.8))}
-.modePanel{flex:1 1 auto;min-height:0;overflow:hidden;display:flex;flex-direction:column;background:linear-gradient(165deg,rgba(52,84,150,.5),rgba(24,40,92,.58));border:2.5px solid rgba(120,180,255,.55);border-radius:24px;padding:9px 12px 8px;box-shadow:inset 0 2px 0 rgba(255,255,255,.35),0 14px 30px rgba(0,0,0,.4)}
-.modePanelTitle{display:flex;align-items:center;gap:14px;justify-content:center;font-family:"Arial Black","Avenir Next",system-ui,sans-serif;font-size:clamp(15px,calc(var(--u)*4.4),22px);font-weight:900;letter-spacing:2px;color:#fff;text-shadow:0 3px 0 rgba(10,16,50,.8);margin-bottom:8px;flex:0 0 auto}
-.modePanelTitle .rule,.lobbyLabel .rule{flex:1;height:3px;border-radius:2px;background:linear-gradient(90deg,transparent,rgba(120,200,255,.8))}
-.modePanelTitle .rule:last-child,.lobbyLabel .rule:last-child{background:linear-gradient(90deg,rgba(120,200,255,.8),transparent)}
-#modeRow{flex:1;min-height:0;display:grid;grid-template-columns:1fr;gap:10px}
-.modeCard{appearance:none;border:3.5px solid rgba(0,0,0,.45);border-radius:18px;padding:6px 16px;color:#fff;cursor:pointer;text-align:left;display:grid;grid-template-columns:auto auto;grid-template-rows:auto auto;column-gap:16px;align-content:center;justify-content:center;min-height:0;transition:transform .1s,box-shadow .1s,filter .1s;box-shadow:0 5px 0 rgba(0,0,0,.45),inset 0 3px 0 rgba(255,255,255,.5),inset 0 -10px 16px rgba(0,0,0,.35)}
-.modeCard:hover{filter:brightness(1.1)}
-.modeCard:active{transform:translateY(2px)}
-.modeCard.nighthunt{background:linear-gradient(180deg,#2b8cff,#0d3a8c)}
-.modeCard.sel{border-color:#fff;box-shadow:0 5px 0 rgba(0,0,0,.45),0 0 0 3px rgba(255,255,255,.85),0 0 22px rgba(160,220,255,.95),inset 0 3px 0 rgba(255,255,255,.6);filter:brightness(1.12)}
-.modeIcon{grid-row:1/3;align-self:center;width:clamp(34px,calc(var(--u)*9),52px);height:clamp(34px,calc(var(--u)*9),52px);filter:drop-shadow(0 3px 2px rgba(0,0,0,.5));color:#ffe9a8}
-.modeCard b{align-self:end;font-family:"Arial Black","Avenir Next",system-ui,sans-serif;font-size:clamp(19px,calc(var(--u)*5.6),30px);line-height:1.05;letter-spacing:.3px;text-shadow:0 3px 0 rgba(0,0,0,.65);white-space:nowrap}
-.modeCard small{align-self:start;font-size:clamp(11.5px,calc(var(--u)*3.4),15px);font-weight:800;color:rgba(255,255,255,.92);line-height:1.15;white-space:nowrap}
-#modeDesc{margin:7px 2px 0;font-size:clamp(11px,calc(var(--u)*3),13.5px);line-height:1.3;color:#dbe7ff;font-weight:700;text-align:center;flex:0 0 auto}
-.roomRow{flex:0 0 clamp(48px,calc(var(--u)*13.5),66px);display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.roomBtn{display:flex;align-items:center;justify-content:center;gap:11px;border:4px solid rgba(0,0,0,.5);border-radius:20px;color:#fff;font-family:"Arial Black","Avenir Next",system-ui,sans-serif;font-size:clamp(15px,calc(var(--u)*4.4),23px);font-weight:900;letter-spacing:.3px;cursor:pointer;text-shadow:0 3px 0 rgba(0,0,0,.55);transition:transform .08s,filter .08s;white-space:nowrap}
-.roomBtn.create{background:linear-gradient(180deg,#4fc3ff,#0f7fe8);box-shadow:0 6px 0 #0a4f94,inset 0 3px 0 rgba(255,255,255,.7),inset 0 -8px 14px rgba(0,60,140,.45)}
-.roomBtn.join{background:linear-gradient(180deg,#ffc21f,#f07f00);box-shadow:0 6px 0 #9c5200,inset 0 3px 0 rgba(255,255,255,.7),inset 0 -8px 14px rgba(150,70,0,.45)}
-.roomBtn:hover{filter:brightness(1.07)}
-.roomBtn:active{transform:translateY(4px)}
-.roomIcon{width:1.5em;height:1.5em;flex:0 0 auto;filter:drop-shadow(0 3px 2px rgba(0,0,0,.45))}
-#joinRow{flex:0 0 clamp(48px,calc(var(--u)*13.5),66px);display:flex;gap:10px;background:rgba(8,12,40,.92);border:2.5px solid rgba(255,194,31,.8);border-radius:20px;padding:7px}
-#joinRow input{flex:1;min-width:0;height:auto;border-radius:14px;border:3px solid rgba(255,194,31,.8);background:rgba(8,12,40,.8);font-size:22px;font-weight:900;text-align:center;text-transform:uppercase;letter-spacing:6px;color:#fff}
-#joinRow input::placeholder{color:#7186b8}
+/* ================= Home (exact art + invisible hit buttons) ================= */
+/* The painted art is 1206x679 (1.776:1). The stage keeps that exact
+   aspect at every landscape size, so %-positioned hit buttons stay
+   glued to the painted buttons with zero stretching. Wider phones
+   get a blurred fill of the same art behind the stage. */
+#menu{padding:0;background:#0a1e52}
+#homeBg{position:absolute;inset:-6%;width:112%;height:112%;object-fit:cover;filter:blur(26px) brightness(.72) saturate(1.15);pointer-events:none}
+.homeStage{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(100vw,calc(100svh * 1.77614));aspect-ratio:1206/679;max-height:100svh}
+#heroArt{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block;pointer-events:none}
+.hitBtn{position:absolute;background:transparent;border:0;padding:0;margin:0;cursor:pointer;border-radius:18px;-webkit-tap-highlight-color:transparent}
+.hitBtn:active{background:rgba(255,255,255,.20);box-shadow:inset 0 0 0 3px rgba(255,255,255,.55)}
+.hitPlay{left:27.4%;top:42.6%;width:45%;height:18.6%;border-radius:999px}
+.hitCreate{left:24.8%;top:68.5%;width:24.9%;height:13%}
+.hitJoin{left:50.2%;top:68.5%;width:24.9%;height:13.2%}
+.hitShop{left:1.8%;top:83.8%;width:23.2%;height:13.4%}
+.hitCustomize{left:25.6%;top:83.8%;width:24.2%;height:13.4%}
+.hitHow{left:50.4%;top:83.8%;width:24.6%;height:13.4%}
+.hitSettings{left:75.6%;top:83.8%;width:22.6%;height:13.4%}
+.homeStage .coinPill{position:absolute;top:2.2%;right:1.6%;height:9.5%;min-height:34px;min-width:0;padding:0 3.2%;font-size:clamp(15px,4.6svh,23px);z-index:3}
+#menuRecord{position:absolute;left:2%;top:2.6%;font-size:clamp(11px,3.2svh,15px);font-weight:900;color:#fff;letter-spacing:.4px;text-shadow:0 2px 6px rgba(0,0,0,.85),0 0 14px rgba(0,20,80,.9);white-space:nowrap;z-index:3}
+.homeStage #joinRow{position:absolute;left:24.8%;top:55.5%;width:50.3%;height:12%;display:flex;gap:10px;background:rgba(8,12,40,.94);border:2.5px solid rgba(255,194,31,.85);border-radius:20px;padding:7px;z-index:4;box-shadow:0 14px 34px rgba(0,0,0,.55)}
+.homeStage #joinRow input{flex:1;min-width:0;border-radius:14px;border:3px solid rgba(255,194,31,.8);background:rgba(8,12,40,.8);color:#fff;font-size:22px;font-weight:900;text-align:center;text-transform:uppercase;letter-spacing:6px}
+.homeStage #joinRow input::placeholder{color:#7186b8}
 .joinGoBtn{flex:0 0 118px;border:4px solid rgba(0,0,0,.5);border-radius:14px;background:linear-gradient(180deg,#ffc21f,#f07f00);color:#fff;font-family:"Arial Black","Avenir Next",system-ui,sans-serif;font-size:20px;font-weight:900;cursor:pointer;text-shadow:0 3px 0 rgba(0,0,0,.5);box-shadow:0 5px 0 #9c5200,inset 0 3px 0 rgba(255,255,255,.7)}
-#netStatus{position:absolute;left:0;right:0;bottom:-4px;transform:translateY(100%);font-size:13px;font-weight:800;color:#ff9aa3;text-align:center;pointer-events:none}
-.bottomRow{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;height:clamp(50px,calc(var(--u)*14),68px)}
-.greyBtn{display:flex;align-items:center;justify-content:center;gap:11px;border:4px solid rgba(0,0,0,.5);border-radius:20px;background:linear-gradient(180deg,#8fa5bd,#54687f);color:#fff;font-family:"Arial Black","Avenir Next",system-ui,sans-serif;font-size:clamp(14px,calc(var(--u)*4.2),21px);font-weight:900;letter-spacing:.3px;cursor:pointer;text-shadow:0 3px 0 rgba(0,0,0,.55);box-shadow:0 6px 0 #33445a,inset 0 3px 0 rgba(255,255,255,.65),inset 0 -8px 14px rgba(20,35,55,.5);transition:transform .08s,filter .08s;white-space:nowrap}
-.greyBtn:hover{filter:brightness(1.09)}
-.greyBtn:active{transform:translateY(4px)}
-.greyIcon{width:1.45em;height:1.45em;flex:0 0 auto;filter:drop-shadow(0 3px 2px rgba(0,0,0,.45))}
+.homeStage #netStatus{position:absolute;left:20%;right:20%;top:63.5%;font-size:14px;font-weight:900;color:#ffb3ba;text-align:center;pointer-events:none;text-shadow:0 2px 6px rgba(0,0,0,.9);z-index:4}
 
 /* ================= 3D preview panels ================= */
 .previewPanel{position:relative;flex:1;min-height:0;border:2.5px solid rgba(120,180,255,.55);border-radius:20px;overflow:hidden;background:radial-gradient(90% 130% at 50% 0%,#2e5aa8 0%,#1c3a75 55%,#10234f 100%);box-shadow:inset 0 3px 0 rgba(255,255,255,.35)}
