@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026-12-12 — Walk-bounce fix, flashlight tracking, smarter AI, room detail, new home art + logo
+- Dawud: "when I walk it looks like I'm jumping nonstop" — root cause
+  was the Kenney walk/sprint clips bouncing the root bone. Root motion
+  is now flattened in the masked lower-body clips (legs swing, body
+  glides), walk-cycle rate is gentler, and the rendered body/camera
+  height is smoothed (visualY) so ramps/steps/platform edges glide
+  instead of snapping. Headless sample: camera Y flat at 3.65 while
+  walking (range 0.013 including settle).
+- Dawud: "my character should move with flashlight" — the beam target
+  was written in world direction into the rotated character group's
+  local space, so it double-rotated and lagged the character. Now the
+  gun-mounted spotlight + visible beam cone + lens are character-local
+  and track movement, facing and aim pitch (smoothed). Verified beam
+  direction dot aim = 1.0000 before/after a 90-degree turn.
+- Smarter hiders/seekers: hiders avoid spots the threat can currently
+  see (LOS penalty in hide scoring), freeze/slip out of flashlight
+  beams; seekers see farther inside their beam cone, share team
+  memory (teammate cuts off, cleared spots skipped 40s), investigate
+  by clearing nearby hide spots, scan pitch under/on furniture, and
+  lead moving targets slightly.
+- Room way better: string lights, LED strips, beanbag, stacking
+  rings, xylophone, road play mat, plush elephant, toy rocket, wall
+  shelves with trophies, scattered picture books, wall trim, dust
+  motes in the window shaft, day clouds in the window sky, window
+  bounce light, environment reflections, darker night so lamps and
+  flashlights pop.
+- New home page + logo (Dawud's exact art): full-screen painted home
+  (src/art-home.jpg) with invisible real buttons exactly over PLAY /
+  CREATE ROOM / JOIN WITH CODE / GUN SHOP / CUSTOMIZE / HOW TO PLAY /
+  SETTINGS, real coin counter top-right, record top-left. Stage keeps
+  the art's exact 1206x679 aspect at every landscape size (blurred
+  fill on wider phones, no stretching). New logo on favicon,
+  apple-touch-icon and all manifest icons (delete + re-add the
+  home-screen shortcut to see it). Old src/art-home-left.jpg deleted.
+
 ## 2026-12-12 — Giant Bedroom map (Tiny Snipers inspo), weather removed
 - Dawud's order: "Make our game more similar to this game on Roblox
   like it's a room but we are mini people" (screenshot: Roblox

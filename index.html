@@ -80,66 +80,25 @@
   </button>
 </div>
 
-<!-- ================= HOME screen (landscape, Dawud's ChatGPT design) ================= -->
+<!-- ================= HOME screen (Dawud's exact art, real buttons over painted ones) ================= -->
 <div id="menu">
-  <div class="homeGrid">
-    <div class="homeArt">
-      <img id="heroArt" alt="Mini Snipers — Hide by day. Hunt by night." draggable="false" />
+  <img id="homeBg" alt="" draggable="false" aria-hidden="true" />
+  <div class="homeStage">
+    <img id="heroArt" alt="Mini Snipers" draggable="false" />
+    <span id="menuRecord"></span>
+    <div id="menuCoins" class="coinPill" aria-label="Your coins"></div>
+    <button id="btnSolo" class="hitBtn hitPlay" aria-label="Play"></button>
+    <button id="btnHost" class="hitBtn hitCreate" aria-label="Create Room"></button>
+    <button id="btnJoin" class="hitBtn hitJoin" aria-label="Join With Code"></button>
+    <button id="btnShop" class="hitBtn hitShop" aria-label="Gun Shop"></button>
+    <button id="btnCustomize" class="hitBtn hitCustomize" aria-label="Customize"></button>
+    <button id="btnHow" class="hitBtn hitHow" aria-label="How To Play"></button>
+    <button id="btnSettings" class="hitBtn hitSettings" aria-label="Settings"></button>
+    <div id="joinRow" class="hidden">
+      <input id="joinCode" maxlength="5" placeholder="CODE" autocomplete="off" aria-label="Room code" />
+      <button id="btnJoinGo" class="joinGoBtn">JOIN</button>
     </div>
-    <div class="homeRight">
-      <div class="homeTopRow">
-        <span id="menuRecord"></span>
-        <div id="menuCoins" class="coinPill" aria-label="Your coins"></div>
-      </div>
-      <button id="btnSolo" class="playBtn">
-        <svg viewBox="0 0 24 24" class="playIcon" aria-hidden="true"><path d="M7 4l14 8-14 8z" fill="currentColor"/></svg>
-        <span>PLAY</span>
-      </button>
-      <div class="modePanel">
-        <div class="modePanelTitle"><span class="rule"></span>GAME MODE<span class="rule"></span></div>
-        <div id="modeRow" role="radiogroup" aria-label="Game mode">
-          <button class="modeCard nighthunt sel" role="radio" aria-checked="true">
-            <svg viewBox="0 0 24 24" class="modeIcon" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" fill="currentColor"/><path d="M17.5 3.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" fill="currentColor"/></svg>
-            <b>Night Hunt</b>
-            <small>Hide by day. Hunt by night.</small>
-          </button>
-        </div>
-        <p id="modeDesc">Hide by day. Hunt by night.</p>
-      </div>
-      <div class="roomRow" id="roomRow">
-        <button id="btnHost" class="roomBtn create">
-          <svg viewBox="0 0 24 24" class="roomIcon" aria-hidden="true"><circle cx="9" cy="8" r="3.4" fill="currentColor"/><path d="M2.5 20c.8-3.6 3.4-5.4 6.5-5.4s5.7 1.8 6.5 5.4z" fill="currentColor"/><circle cx="17.5" cy="9" r="2.7" fill="currentColor" opacity=".75"/><path d="M16.2 14.8c2.6.2 4.6 1.9 5.3 5.2h-4.4c-.3-2-.9-3.7-2-5z" fill="currentColor" opacity=".75"/></svg>
-          <span>Create Room</span>
-        </button>
-        <button id="btnJoin" class="roomBtn join">
-          <svg viewBox="0 0 24 24" class="roomIcon" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="8" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="16" cy="12" r="1.5" fill="currentColor"/></svg>
-          <span>Join With Code</span>
-        </button>
-      </div>
-      <div id="joinRow" class="hidden">
-        <input id="joinCode" maxlength="5" placeholder="CODE" autocomplete="off" aria-label="Room code" />
-        <button id="btnJoinGo" class="joinGoBtn">JOIN</button>
-      </div>
-      <div id="netStatus"></div>
-    </div>
-    <div class="bottomRow">
-      <button id="btnShop" class="greyBtn">
-        <svg viewBox="0 0 24 24" class="greyIcon" aria-hidden="true"><path d="M3 4h2.4l2.2 11.2a1.8 1.8 0 0 0 1.8 1.4h8.9a1.8 1.8 0 0 0 1.8-1.4L21.6 8H6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20.4" r="1.7" fill="currentColor"/><circle cx="18" cy="20.4" r="1.7" fill="currentColor"/></svg>
-        <span>Gun Shop</span>
-      </button>
-      <button id="btnCustomize" class="greyBtn">
-        <svg viewBox="0 0 24 24" class="greyIcon" aria-hidden="true"><path d="M12 3a2 2 0 1 1 2 2c0 1.2-.8 1.6-2 2.2V9l9.5 7.5c.8.7.3 2-1 2h-17c-1.3 0-1.8-1.3-1-2L12 9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span>Customize</span>
-      </button>
-      <button id="btnHow" class="greyBtn">
-        <svg viewBox="0 0 24 24" class="greyIcon" aria-hidden="true"><path d="M12 5.5C10 3.8 7 3.2 3.5 3.8v14.4c3.5-.6 6.5 0 8.5 1.7 2-1.7 5-2.3 8.5-1.7V3.8c-3.5-.6-6.5 0-8.5 1.7z" fill="currentColor"/><path d="M12 5.5v14.4" stroke="rgba(20,30,60,.55)" stroke-width="1.6"/></svg>
-        <span>How To Play</span>
-      </button>
-      <button id="btnSettings" class="greyBtn">
-        <svg viewBox="0 0 24 24" class="greyIcon" aria-hidden="true"><path d="M10.3 2.5h3.4l.7 3.2c.8.3 1.5.8 2.1 1.4l3.1-1 1.7 3-2.5 2.1c.1.4.1.8.1 1.3s0 .9-.1 1.3l2.5 2.1-1.7 3-3.1-1c-.6.6-1.3 1.1-2.1 1.4l-.7 3.2h-3.4l-.7-3.2c-.8-.3-1.5-.8-2.1-1.4l-3.1 1-1.7-3 2.5-2.1c-.1-.4-.1-.8-.1-1.3s0-.9.1-1.3L2.7 8.1l1.7-3 3.1 1c.6-.6 1.3-1.1 2.1-1.4z" fill="currentColor"/><circle cx="12" cy="12" r="3.2" fill="rgba(20,30,60,.65)"/></svg>
-        <span>Settings</span>
-      </button>
-    </div>
+    <div id="netStatus"></div>
   </div>
 </div>
 

@@ -46,7 +46,7 @@ work landscape naturally.
 
 Standing rule (Dawud, 2026-12-11): use AI-generated art for UI in this
 game. Art pieces are cropped from his exact design images
-(`src/art-home-left.jpg`, `src/art-*-banner.jpg`, `src/art-shop-stage.jpg`);
+(`src/art-home.jpg (full-screen home art with invisible hit buttons over the painted buttons; logo icons in public/icons)`, `src/art-*-banner.jpg`, `src/art-shop-stage.jpg`);
 all buttons/panels are real HTML/CSS in the same chunky glossy style —
 never a picture of a UI. No emojis anywhere. His fixes are baked in:
 there is NO baked coin pill in any art — the real coin counter sits
