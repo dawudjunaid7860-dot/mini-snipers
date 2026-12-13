@@ -1,5 +1,7 @@
 declare const process: any;
-import { MODES, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from '../src/modes';
+import { MODES, ACTIVE_MODE, PLAYABLE_MODES, forceMode, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from '../src/modes';
+import { ABILITIES, rollAbility, assignAbilities, newAbilityState, canUseAbility, useAbility, abilityActive, speedMultiplier, showsMarkers, shouldAiUseAbility } from '../src/abilities';
+import { rollWeather, weatherById, rainCount } from '../src/weather';
 import { collideCircle, raycastWorld, hasLOS, litAmount, groundHeightAt } from '../src/world';
 import { rangePoints, streakBonus, rangeTargetPose, RANGE_RADIUS, rangeDropAmount, rayDiscHit } from '../src/range';
 import { aimDirection, pointAlong, scopedCameraPosition, scopedLookTarget } from '../src/aim';
@@ -78,26 +80,73 @@ ok('gfx pixel ratio order', graphicsPreset('low').pixelRatioCap < graphicsPreset
 eq('controls cycle fwd', cycleControls('standard', 1), 'lefthand');
 eq('controls cycle wrap', cycleControls('big', 1), 'standard');
 eq('controls cycle back', cycleControls('standard', -1), 'big');
-// maps
-eq('6 map cards', MAPS.length, 6);
-eq('6 playable maps', unlockedMaps().length, 6);
-eq('snow map built', mapById('snow').id, 'snow');
-eq('beach map built', mapById('beach').id, 'beach');
-eq('moon map built', mapById('space').id, 'space');
-ok('moon low gravity', mapById('space').gravity < 0.6);
-ok('earth maps normal gravity', MAPS.filter(m => m.id !== 'space').every(m => m.gravity === 1));
+// ONE mode, ONE map (Dawud's order): Night Hunt in the bigger city.
+eq('active mode', ACTIVE_MODE, 'nighthunt');
+eq('one playable mode', PLAYABLE_MODES.length, 1);
+eq('playable is nighthunt', PLAYABLE_MODES[0].id, 'nighthunt');
+eq('force oneshot -> nighthunt', forceMode('oneshot'), 'nighthunt');
+eq('force infected -> nighthunt', forceMode('infected'), 'nighthunt');
+eq('force junk -> nighthunt', forceMode('junk'), 'nighthunt');
+eq('force null -> nighthunt', forceMode(null), 'nighthunt');
+eq('nighthunt hunt time bigger city', modeById('nighthunt').huntTime, 240);
+eq('one playable map', unlockedMaps().length, 1);
+eq('playable map is city', unlockedMaps()[0].id, 'city');
+eq('dormant maps locked', MAPS.filter(m => m.locked).length, MAPS.length - 1);
+eq('snow id falls back to city', mapById('snow').id, 'city');
+eq('moon id falls back to city', mapById('space').id, 'city');
 eq('unknown map falls back', mapById('nope').id, 'city');
-eq('forest map', mapById('forest').id, 'forest');
-ok('playable maps have palettes', unlockedMaps().every(m => m.buildingTints.length >= 4 && m.patchCols.length === 4));
-// random map every round: only unlocked maps, roughly uniform
-eq('random map rng 0', randomMapId(() => 0), unlockedMaps()[0].id);
-eq('random map rng ~1', randomMapId(() => 0.999999), unlockedMaps()[unlockedMaps().length - 1].id);
-eq('random map rng 1 clamped', randomMapId(() => 1), unlockedMaps()[unlockedMaps().length - 1].id);
-const mapCounts: Record<string, number> = {};
-for (let i = 0; i < 30000; i++) { const id = randomMapId(rng); mapCounts[id] = (mapCounts[id] || 0) + 1; }
-ok('random map never locked', Object.keys(mapCounts).every(id => unlockedMaps().some(m => m.id === id)));
-ok('random map hits all 6', Object.keys(mapCounts).length === 6);
-ok('random map roughly uniform', Object.values(mapCounts).every(c => c / 30000 > 0.13 && c / 30000 < 0.2));
+eq('randomMapId always city rng0', randomMapId(() => 0), 'city');
+eq('randomMapId always city rng1', randomMapId(() => 0.999999), 'city');
+ok('randomMapId always city x1000', Array.from({length:1000},()=>randomMapId(rng)).every(id=>id==='city'));
+// ---- seeker mystery abilities ----
+eq('6 abilities', ABILITIES.length, 6);
+ok('ability durations sane', ABILITIES.every(a=>a.duration>=0&&a.duration<=10&&a.name.endsWith('!')));
+eq('roll rng0', rollAbility(()=>0), ABILITIES[0].id);
+eq('roll rng~1', rollAbility(()=>0.999999), ABILITIES[5].id);
+const abCounts: Record<string,number>={};
+for(let i=0;i<30000;i++){const id=rollAbility(rng);abCounts[id]=(abCounts[id]||0)+1;}
+ok('roll hits all 6 roughly uniform', Object.keys(abCounts).length===6 && Object.values(abCounts).every(c=>c/30000>0.13&&c/30000<0.2));
+const assigned=assignAbilities(['s1','s2'],rng);
+ok('assign per seeker', assigned.size===2 && [...assigned.values()].every(id=>ABILITIES.some(a=>a.id===id)));
+{
+  const st=newAbilityState('seeker','reveal');
+  ok('seeker can use in hunt', canUseAbility(st,'hunt'));
+  ok('not in hide phase', !canUseAbility(st,'hide'));
+  const def=useAbility(st,'hunt',100);
+  eq('use returns def', def?.id,'reveal');
+  ok('active during duration', abilityActive(st,102));
+  ok('inactive after duration', !abilityActive(st,104));
+  eq('second use refused (one-use)', useAbility(st,'hunt',101), null);
+  const hider=newAbilityState('hider',null);
+  ok('hider gets nothing', !canUseAbility(hider,'hunt') && useAbility(hider,'hunt',0)===null);
+  const dead=newAbilityState('seeker','speed'); dead.alive=false;
+  ok('dead seeker cannot use', !canUseAbility(dead,'hunt'));
+  const spd=newAbilityState('seeker','speed'); useAbility(spd,'hunt',0);
+  ok('speed burst multiplier', speedMultiplier(spd,4)>1.4 && speedMultiplier(spd,9)===1);
+  const th=newAbilityState('seeker','thermal'); useAbility(th,'hunt',0);
+  ok('thermal markers only scoped', showsMarkers(th,4,true) && !showsMarkers(th,4,false));
+  const rv=newAbilityState('seeker','reveal'); useAbility(rv,'hunt',0);
+  ok('reveal markers unscoped', showsMarkers(rv,1,false) && !showsMarkers(rv,4,false));
+  const base={used:false,huntElapsed:60,huntLeft:120,sinceContact:30,targetDist:10,delay:12};
+  ok('ai reveal when cold trail', shouldAiUseAbility({...base,ability:'reveal'}));
+  ok('ai not in opening seconds', !shouldAiUseAbility({...base,ability:'reveal',huntElapsed:5}));
+  ok('ai not if used', !shouldAiUseAbility({...base,ability:'reveal',used:true}));
+  ok('ai uses before sunrise', shouldAiUseAbility({...base,ability:'decoy',sinceContact:0,huntLeft:30}));
+  ok('ai speed on long leg', shouldAiUseAbility({...base,ability:'speed',sinceContact:0,targetDist:40}));
+  ok('ai holds speed on short leg', !shouldAiUseAbility({...base,ability:'speed',sinceContact:0,targetDist:8}));
+}
+// ---- weather ----
+eq('weather clear roll', rollWeather(()=>0.1),'clear');
+eq('weather fog roll', rollWeather(()=>0.6),'fog');
+eq('weather rain roll', rollWeather(()=>0.9),'rain');
+const wCounts: Record<string,number>={};
+for(let i=0;i<30000;i++){const w=rollWeather(rng);wCounts[w]=(wCounts[w]||0)+1;}
+ok('weather mix ~45/27/27', wCounts.clear/30000>0.42&&wCounts.clear/30000<0.48&&wCounts.fog/30000>0.24&&wCounts.rain/30000>0.24);
+ok('fog shortens view', weatherById('fog').fogFar<weatherById('rain').fogFar&&weatherById('rain').fogFar<weatherById('clear').fogFar);
+ok('fog dulls bot vision+glint', weatherById('fog').botVision<0.7&&weatherById('fog').glintDist<weatherById('clear').glintDist);
+eq('weather junk -> clear', weatherById('hail').id,'clear');
+eq('rain off on low', rainCount('low'),0);
+ok('rain scales with tier', rainCount('high')>rainCount('medium')&&rainCount('medium')>0);
 // gun stats + rarity
 for (const g of GUNS) {
   const st = gunStats(g);
