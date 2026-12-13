@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-12 — Home art no longer stretched (widened in-image)
+- Dawud: "It looks stretched fix that" — the full-screen fill was
+  distorting the 1206x679 art on ~2.16:1 phones. The art itself was
+  edited wider (2112x978, 2.16:1): painted frame cropped, left/right
+  edges mirror-extended with shadow falloff + blur so the bedroom
+  continues into darkness, bottom button bar extended in navy (no
+  duplicated button fragments), logo/PLAY/CREATE ROOM/JOIN WITH CODE/
+  bottom row untouched and undistorted. Home stage is aspect-locked
+  to the art with cover math and capped crop (118vw/112svh), so wide
+  phones are full-bleed with zero distortion and squarer screens keep
+  every button (leftover strip = same art blurred/darkened behind).
+  Hit buttons remapped to new art coordinates; coin pill + record pin
+  to the screen. Verified screenshots + hit-tests + all buttons
+  inside at 844x390, 932x430, 667x375, 1180x820, zero page errors.
+
 ## 2026-12-12 — Home page full screen (no letterbox bars)
 - Dawud: "Why isn't it full screen fix this and the buttons overlap
   and go over the borders fix that" — the home stage kept the art's
