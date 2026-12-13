@@ -1,13 +1,16 @@
-// Map definitions (pure data, unit-testable). world.ts turns a definition
-// into a real arena.
+// Map definitions (pure data, unit-testable). world.ts turns the
+// definition into a real arena.
 //
-// ONE MAP (Dawud's order): the game is Night Hunt in ONE bigger city.
-// CITY_MAP is the map; currentMap() / randomMapId() always return it.
-// The other definitions stay below as dormant data (locked: true) so old
-// ids in saved games / net messages fall back to the city instead of
-// breaking — nothing in the game should offer them as choices.
+// ONE MAP (Dawud's order, 2026-12-12): the game is Night Hunt in ONE
+// giant kid's bedroom, Tiny-Snipers style — the players are mini
+// people (~15 cm toys) and the furniture is enormous. ROOM_MAP is the
+// map; currentMap() / randomMapId() always return it. The old city /
+// forest / desert / snow / beach / moon definitions stay below as
+// dormant data (locked: true) so old ids in saved games / net messages
+// fall back to the room instead of breaking — nothing in the game
+// should offer them as choices. No weather indoors (Dawud's order).
 
-export type MapId = 'city' | 'forest' | 'desert' | 'snow' | 'beach' | 'space';
+export type MapId = 'room' | 'city' | 'forest' | 'desert' | 'snow' | 'beach' | 'space';
 
 export interface MapDef {
   id: MapId;
@@ -20,41 +23,57 @@ export interface MapDef {
   walkCols: number[];
   buildingTints: number[];
   hedge: number;
-  skyDay: number;           // horizon color by day
-  skyTop: number;           // sky dome top by day
-  treeScale: number;        // tree size multiplier
-  extraTrees: number;       // extra trees scattered on blocks
-  houseRatio: number;       // 0..1 chance a shop slot becomes a house
-  towerScale: number;       // building height multiplier
-  gravity: number;          // 1 = Earth; Moon Base is floaty
-  treeTint: number;         // tree material tint (snowy / palm / alien)
+  skyDay: number;           // window sky horizon color by day
+  skyTop: number;           // window sky top color by day
+  treeScale: number;        // (dormant city fields, kept for data compat)
+  extraTrees: number;
+  houseRatio: number;
+  towerScale: number;
+  gravity: number;          // 1 = Earth
+  treeTint: number;
 }
 
-/** Half-size of the city play area in metres (arena is 216 x 216 m). */
-export const CITY_BOUNDS = 108;
+/** Half-size of the bedroom play area (arena is 120 x 120 units). */
+export const ROOM_BOUNDS = 60;
+/** Back-compat alias for older imports. */
+export const CITY_BOUNDS = ROOM_BOUNDS;
 
 /**
- * Recommended round timers for the bigger city (logic side owns the
- * actual clocks): hiders sprint at ~7.4 m/s, so 45 s gets them anywhere
- * in the 216 m arena; 240 s of hunt keeps a full sweep of the grid,
- * alleys and rooftops tense without dragging.
+ * Recommended round timers for the bedroom: hiders sprint at ~7.4 u/s,
+ * so 35 s crosses the 120-unit room and climbs to any high ground;
+ * 210 s of hunt keeps a full sweep of bed, shelves, desk and castle
+ * tense without dragging.
  */
-export const CITY_TIMERS = { hideSeconds: 45, huntSeconds: 240 } as const;
+export const ROOM_TIMERS = { hideSeconds: 35, huntSeconds: 210 } as const;
+/** Back-compat alias for older imports. */
+export const CITY_TIMERS = ROOM_TIMERS;
 
-export const CITY_MAP: MapDef = {
-  id: 'city', name: 'Sunny City', locked: false, border: '#5ee81e',
-  desc: 'One big city: avenues, alleys, a park, a market, a clock tower and rooftops to hide on.',
-  ground: 0x46a85c,
-  patchCols: [0x57bd6b, 0x6fce7d, 0x3d9e57, 0x63c774],
-  walkCols: [0xd9dee6, 0xd2d9e2, 0xe0e5ec, 0xd6dce4],
+export const ROOM_MAP: MapDef = {
+  id: 'room', name: 'Giant Bedroom', locked: false, border: '#5ee81e',
+  desc: 'You are tiny. Hide under the bed, on the bookshelf, behind the pillows — hunt by lamp light.',
+  ground: 0xb98a5a,
+  patchCols: [0x7c5cd6, 0x9b7ede, 0x6a4bc4, 0x8a6ad8],
+  walkCols: [0xd9b98a, 0xcfa878, 0xe6c896, 0xd4ae7c],
   buildingTints: [0xf5ead9, 0xe8dcc8, 0xd9e6f2, 0xf2d9d9, 0xddefdd, 0xf7ecc8, 0xe2ddf0],
-  hedge: 0x1e7a46, skyDay: 0xcfeaff, skyTop: 0x2a7fff,
+  hedge: 0x2fae7a, skyDay: 0xcfeaff, skyTop: 0x2a7fff,
   treeScale: 1, extraTrees: 0, houseRatio: 0, towerScale: 1, gravity: 1, treeTint: 0xffffff,
 };
+/** Back-compat alias: the "city" slot is the bedroom now. */
+export const CITY_MAP = ROOM_MAP;
 
 // Dormant map definitions — kept for data compatibility only. All locked,
-// so mapById() falls back to the city for any of these ids.
+// so mapById() falls back to the bedroom for any of these ids.
 const DORMANT_MAPS: MapDef[] = [
+  {
+    id: 'city', name: 'Sunny City', locked: true, border: '#5ee81e',
+    desc: 'The old city map, parked when the game moved into the giant bedroom.',
+    ground: 0x46a85c,
+    patchCols: [0x57bd6b, 0x6fce7d, 0x3d9e57, 0x63c774],
+    walkCols: [0xd9dee6, 0xd2d9e2, 0xe0e5ec, 0xd6dce4],
+    buildingTints: [0xf5ead9, 0xe8dcc8, 0xd9e6f2, 0xf2d9d9, 0xddefdd, 0xf7ecc8, 0xe2ddf0],
+    hedge: 0x1e7a46, skyDay: 0xcfeaff, skyTop: 0x2a7fff,
+    treeScale: 1, extraTrees: 0, houseRatio: 0, towerScale: 1, gravity: 1, treeTint: 0xffffff,
+  },
   {
     id: 'forest', name: 'Forest Town', locked: true, border: '#2b9fff',
     desc: 'A cozy town swallowed by the forest. Trees everywhere — dark corners are your friend.',
@@ -67,7 +86,7 @@ const DORMANT_MAPS: MapDef[] = [
   },
   {
     id: 'desert', name: 'Desert Town', locked: true, border: '#ff9a1f',
-    desc: 'Hot sand, warm walls, long sight lines. Streetlights glow extra bright out here.',
+    desc: 'Hot sand, warm walls, long sight lines.',
     ground: 0xe8c47a,
     patchCols: [0xf2d492, 0xe0aa54, 0xf6e3ae, 0xd9963f],
     walkCols: [0xf6e8c9, 0xeed9ae, 0xf2dfba, 0xe8cf9e],
@@ -77,7 +96,7 @@ const DORMANT_MAPS: MapDef[] = [
   },
   {
     id: 'snow', name: 'Snow Village', locked: true, border: '#b06bff',
-    desc: 'A frosty village under pale winter skies. Snowy trees, icy streets, cozy cabins.',
+    desc: 'A frosty village under pale winter skies.',
     ground: 0xeef4fb,
     patchCols: [0xdcecfb, 0xc9e2f7, 0xe6f2ff, 0xbcd9f5],
     walkCols: [0xd4e2f0, 0xc9d9ec, 0xe2ecf7, 0xc2d6ee],
@@ -87,7 +106,7 @@ const DORMANT_MAPS: MapDef[] = [
   },
   {
     id: 'beach', name: 'Beach Town', locked: true, border: '#ff5964',
-    desc: 'Sand, sea breeze and bright beach houses. Watch the open shoreline sight lines.',
+    desc: 'Sand, sea breeze and bright beach houses.',
     ground: 0xf2dc9e,
     patchCols: [0xf6e3ae, 0xeed9a8, 0xf2dc9e, 0xe8d096],
     walkCols: [0xf6ecd2, 0xeedfb8, 0xf2e6c4, 0xe8d9ae],
@@ -97,7 +116,7 @@ const DORMANT_MAPS: MapDef[] = [
   },
   {
     id: 'space', name: 'Moon Base', locked: true, border: '#22d3ee',
-    desc: 'Low gravity hide and seek on the moon. Floaty jumps, glowing crystals, Earth in the sky.',
+    desc: 'Low gravity hide and seek on the moon.',
     ground: 0x8d8fa8,
     patchCols: [0x6e7090, 0x7d7f9c, 0x5d5f7d, 0x84869e],
     walkCols: [0xa8aac0, 0x9698b2, 0xb2b4c8, 0x8d8fa8],
@@ -107,29 +126,29 @@ const DORMANT_MAPS: MapDef[] = [
   },
 ];
 
-/** All definitions, city first. Only the city is unlocked/playable. */
-export const MAPS: MapDef[] = [CITY_MAP, ...DORMANT_MAPS];
+/** All definitions, bedroom first. Only the bedroom is unlocked/playable. */
+export const MAPS: MapDef[] = [ROOM_MAP, ...DORMANT_MAPS];
 
 /** The one map the game is played on. */
 export function currentMap(): MapDef {
-  return CITY_MAP;
+  return ROOM_MAP;
 }
 
-/** Any id (old saves, net messages, dormant maps) resolves to the city. */
+/** Any id (old saves, net messages, dormant maps) resolves to the bedroom. */
 export function mapById(id: string): MapDef {
   void id;
-  return CITY_MAP;
+  return ROOM_MAP;
 }
 
 export function unlockedMaps(): MapDef[] {
-  return [CITY_MAP];
+  return [ROOM_MAP];
 }
 
 /**
  * Kept for call-site compatibility: there is no map roll any more,
- * every round is the city. rng is accepted and ignored.
+ * every round is the giant bedroom. rng is accepted and ignored.
  */
 export function randomMapId(rng: () => number = Math.random): MapId {
   void rng;
-  return CITY_MAP.id;
+  return ROOM_MAP.id;
 }

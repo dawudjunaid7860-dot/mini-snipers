@@ -21,12 +21,11 @@ import {
   Settings, DEFAULT_SETTINGS, loadSettings, storeSettings,
   graphicsPreset,
 } from './settings';
-// One bigger city map only (world/maps agents own maps.ts; the game
-// never rolls or picks a map any more).
+// One giant bedroom map only (mini people in a kid's room; the game
+// never rolls or picks a map any more). No weather indoors.
 import { Net, NetMsg } from './net';
 import { GameMode, ACTIVE_MODE, PLAYABLE_MODES, forceMode, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from './modes';
 import { AbilityId, abilityById, isAbilityId, assignAbilities, canUseAbility, useAbility, abilityActive, speedMultiplier, showsMarkers, shouldAiUseAbility, AbilityState } from './abilities';
-import { Weather, rollWeather, weatherById, rainCount } from './weather';
 
 // ============================== DOM ==============================
 const $ = (id: string) => document.getElementById(id)!;
@@ -216,7 +215,6 @@ const sfx = {
   },
   abilityDenied: () => { beep(262, 0.12, 'square', 0.12); beep(196, 0.16, 'square', 0.12, { delay: 0.1 }); },
   sonarPing: (pan = 0) => beep(1318, 0.22, 'sine', 0.07, { pan, verb: 0.8 }),
-  thunder: () => { noiseBurst(1.6, 0.22, 240, { sweepTo: 70, verb: 1 }); beep(58, 1.2, 'sine', 0.2, { slide: -18, verb: 0.8 }); },
   killcam: () => { beep(880, 0.5, 'sine', 0.13, { slide: -520, verb: 0.9 }); noiseBurst(0.6, 0.08, 900, { type: 'bandpass', q: 2, sweepTo: 240 }); },
   spectate: () => { beep(659, 0.1, 'triangle', 0.14); beep(880, 0.14, 'triangle', 0.14, { delay: 0.08 }); },
   rangeMiss: () => { noiseBurst(0.12, 0.1, 700, { sweepTo: 300 }); beep(330, 0.12, 'triangle', 0.08, { slide: -90 }); },
@@ -275,12 +273,11 @@ function startMusic() {
   tick();
 }
 
-// ---- Ambience: day birds + city air, night crickets + wind, lamp hum.
-// Gains crossfade with nightT every frame (cheap: a few nodes total).
+// ---- Ambience: giant bedroom — ceiling-fan hum, muffled house noise,
+// wall-clock tick, lamp hum. Gains crossfade with nightT every frame.
 let ambDayGain: GainNode | null = null;
 let ambNightGain: GainNode | null = null;
 let lampHumGain: GainNode | null = null;
-let rainGain: GainNode | null = null;
 let ambStarted = false;
 function startAmbience() {
   if (ambStarted || !ensureAudio() || !audioCtx || !sfxGain || !noiseBuf) return;
@@ -293,9 +290,8 @@ function startAmbience() {
     src.start();
     return g;
   };
-  ambDayGain = mkLoop(900, 'lowpass', 0.4);       // soft city air
-  ambNightGain = mkLoop(420, 'bandpass', 0.7);    // wind
-  rainGain = mkLoop(1900, 'bandpass', 0.35);      // rain hiss (weather)
+  ambDayGain = mkLoop(520, 'bandpass', 0.5);      // ceiling fan whoosh
+  ambNightGain = mkLoop(240, 'lowpass', 0.4);     // muffled house at night
   const hum = audioCtx.createOscillator();
   hum.type = 'sawtooth'; hum.frequency.value = 120;
   const humFilter = audioCtx.createBiquadFilter();
@@ -303,30 +299,28 @@ function startAmbience() {
   lampHumGain = audioCtx.createGain(); lampHumGain.gain.value = 0;
   hum.connect(humFilter).connect(lampHumGain).connect(sfxGain);
   hum.start();
-  // birds by day, crickets by night — scheduled chirps, gain-gated
-  const chirp = () => {
+  // wall-clock tick (louder at night when the room is quiet) +
+  // occasional muffled house creak / distant door thump
+  let tickFlip = false;
+  const tick = () => {
     if (settings.sound > 0 && audioCtx) {
       const night = (window as any).__msNightT ?? 0;
-      if (night < 0.45 && Math.random() < 0.75) {
-        const f = 2400 + Math.random() * 1600;
-        beep(f, 0.09, 'sine', 0.035 * (1 - night), { slide: 500 });
-        if (Math.random() < 0.6) beep(f * 1.12, 0.08, 'sine', 0.03 * (1 - night), { slide: -400, delay: 0.14 });
-      } else if (night >= 0.45) {
-        for (let i = 0; i < 4; i++) beep(4300, 0.045, 'sine', 0.022 * night, { delay: i * 0.09 });
-      }
+      tickFlip = !tickFlip;
+      beep(tickFlip ? 2100 : 1750, 0.03, 'square', 0.012 + 0.02 * night);
+      if (Math.random() < 0.05) noiseBurst(0.5, 0.05, 300, { type: 'bandpass', q: 2, sweepTo: 180 });
+      if (Math.random() < 0.03) beep(72, 0.35, 'sine', 0.06, { slide: -20 });
     }
-    setTimeout(chirp, 1400 + Math.random() * 3200);
+    setTimeout(tick, 1000);
   };
-  chirp();
+  tick();
 }
 function updateAmbience(nightT: number, lampProximity: number) {
   (window as any).__msNightT = nightT;
   if (!audioCtx) return;
   const t = audioCtx.currentTime;
-  ambDayGain?.gain.setTargetAtTime(0.028 * (1 - nightT), t, 0.4);
-  ambNightGain?.gain.setTargetAtTime(0.05 * nightT, t, 0.4);
+  ambDayGain?.gain.setTargetAtTime(0.035 * (1 - nightT * 0.55), t, 0.4); // fan runs all day+night
+  ambNightGain?.gain.setTargetAtTime(0.04 * nightT, t, 0.4);
   lampHumGain?.gain.setTargetAtTime(0.02 * nightT * lampProximity, t, 0.25);
-  rainGain?.gain.setTargetAtTime(game.weather === 'rain' && game.phase !== 'menu' ? 0.075 : 0, t, 0.6);
   if (nightMusicGain) {
     const hunt = (window as any).__msPhase === 'hunt' ? 1 : 0;
     nightMusicGain.gain.setTargetAtTime(settings.music * 0.55 * nightT * hunt, t, 0.8);
@@ -394,19 +388,18 @@ addEventListener('orientationchange', () => { applyViewport(); setTimeout(applyV
 window.visualViewport?.addEventListener('resize', applyViewport);
 
 let world: World;
-// ONE map: the bigger city, every round, menu backdrop included.
+// ONE map: the giant bedroom, every round, menu backdrop included.
 // No random pool, no picking — any map id arriving from net/debug
-// is ignored and the city loads.
-const CITY_MAP = 'city';
-let currentMap = CITY_MAP;
+// is ignored and the room loads.
+const ROOM_MAP = 'room';
+let currentMap = ROOM_MAP;
 function rebuildWorld(_mapId?: string) {
-  if (world && currentMap === CITY_MAP) { applyWeather(); return; }
+  if (world && currentMap === ROOM_MAP) return;
   if (world) world.dispose();
-  currentMap = CITY_MAP;
-  world = buildWorld(scene, CITY_MAP);
+  currentMap = ROOM_MAP;
+  world = buildWorld(scene, ROOM_MAP);
   applyGraphics();
   world.setNight(game.nightT);
-  applyWeather();
 }
 function applyGraphics() {
   const p = graphicsPreset(settings.graphics);
@@ -424,7 +417,6 @@ function applyGraphics() {
   }
   scene.traverse((o: any) => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
   world?.setQuality(settings.graphics);
-  buildRain(); // rain density follows graphics tier
 }
 function applySettings() {
   if (sfxGain) sfxGain.gain.value = settings.sound;
@@ -438,7 +430,7 @@ function applySettings() {
 // ============================== Actors ==============================
 type Role = 'hider' | 'seeker';
 // No jump, no crouch (Dawud's order): movement is walk / sprint /
-// aim-slow only, rooftops are reached by ramps. speedScale lets bots
+// aim-slow only, furniture high ground is reached by ramps. speedScale lets bots
 // move quietly (slow walk) without a crouch state.
 interface InputState {
   mx: number; mz: number; yaw: number; pitch: number;
@@ -741,7 +733,7 @@ class Actor {
         this.velY = 0;
       }
       // Settle to the ground if killed mid-jump, then stop completely.
-      const gy = groundHeightAt(world, this.deathPos.x, this.deathPos.z);
+      const gy = groundHeightAt(world, this.deathPos.x, this.deathPos.z, this.deathPos.y);
       if (this.deathPos.y > gy) this.deathPos.y = Math.max(gy, this.deathPos.y - 9 * dt);
       this.group.position.copy(this.deathPos);
       this.group.rotation.y = this.deathYaw;
@@ -774,7 +766,7 @@ class Actor {
         this.actions.get(this.curAnim)?.fadeOut(0.15);
         this.curAnim = '';
       }
-      const airborne = this.pos.y > groundHeightAt(world, this.pos.x, this.pos.z) + 0.3;
+      const airborne = this.pos.y > groundHeightAt(world, this.pos.x, this.pos.z, this.pos.y) + 0.3;
       const lowerName = airborne ? 'fall'
         : this.speedNow > 5.6 ? 'sprint'
         : this.speedNow > 0.35 ? 'walk' : 'idle';
@@ -813,12 +805,10 @@ class Actor {
       if (this.headBone) this.headBone.rotation.copy(this.headBaseRot);
     }
     // flashlight for seekers at night; FLASHLIGHT FLOOD = mega beam.
-    // Fog eats the beam (shorter reach, brighter cone), rain dims it.
     const flood = this.ability === 'flood' && abilityActive(this.abilityState, time);
-    const wdef = weatherById(game.weather);
     const fl = this.role === 'seeker' && this.alive ? nightT * (flood ? 520 : 160) : 0;
     this.flashlight.intensity = fl;
-    this.flashlight.distance = (flood ? 62 : 34) * wdef.flashDist;
+    this.flashlight.distance = flood ? 62 : 34;
     this.flashlight.angle = flood ? 0.72 : 0.42;
     if (fl > 0) {
       const d = this.aimDir(new THREE.Vector3());
@@ -842,7 +832,7 @@ class Actor {
     if (local && !this.isLocal && this.alive && this.aiming && this.role !== local.role && local.alive) {
       const a = this.eyePos(new THREE.Vector3());
       const b = local.eyePos(new THREE.Vector3());
-      if (a.distanceTo(b) < weatherById(game.weather).glintDist && hasLOS(world, a, b)) {
+      if (a.distanceTo(b) < 70 && hasLOS(world, a, b)) {
         glintO = 0.55 + 0.45 * Math.sin(time * 14);
       }
     }
@@ -999,7 +989,7 @@ function updateEffects(now: number, dt: number) {
 
 // ============================== Game state ==============================
 type Phase = 'menu' | 'lobby' | 'hide' | 'hunt' | 'end';
-const HIDE_TIME = 45; // bigger city (216m): hiders need time to reach far spots (maps CITY_TIMERS)
+const HIDE_TIME = 35; // giant bedroom (120 units): fair time to reach furniture high ground (maps ROOM_TIMERS)
 const TOTAL_ACTORS = 6;
 const SEEKERS = 2;
 
@@ -1015,7 +1005,6 @@ const game = {
   lastBroadcast: 0,
   coinLines: [] as [string, number][],
   coinTotal: 0,
-  weather: 'clear' as Weather,
   huntStartedAt: 0,
 };
 const net = new Net();
@@ -1029,76 +1018,6 @@ function localActor(): Actor | null {
   return game.actors.find(a => a.id === game.localId) || null;
 }
 function nowS() { return performance.now() / 1000; }
-
-// ============================== Weather ==============================
-// Host rolls per round (~45% clear / 27.5% fog / 27.5% rain), synced
-// in the start message. Fog shortens view distance (scene fog), rain
-// adds streak particles + hiss + wet sheen. Shot/scope math unchanged.
-function applyWeather() {
-  const def = weatherById(game.weather);
-  if (scene.fog instanceof THREE.Fog) { scene.fog.near = def.fogNear; scene.fog.far = def.fogFar; }
-  gradeOverlay.style.opacity = game.weather === 'fog' ? '1' : game.weather === 'rain' ? '0.95' : '0.85';
-  // World owns the visual weather (rain streaks, wet ground, fog blend)
-  // when it provides the hook; our particles are the fallback only.
-  const worldWeather = typeof (world as any)?.setWeather === 'function';
-  if (worldWeather) (world as any).setWeather(game.weather, 1);
-  buildRain();
-  if (wetSheen) wetSheen.visible = game.weather === 'rain' && !worldWeather;
-}
-// Rain streaks: line segments in a box around the camera, falling and
-// wrapping. Count scales with graphics tier (off on Low).
-let rainLines: THREE.LineSegments | null = null;
-let rainVel: Float32Array | null = null;
-const RAIN_BOX = 46;
-function buildRain() {
-  const count = game.weather === 'rain' && typeof (world as any)?.setWeather !== 'function' ? rainCount(settings.graphics) : 0;
-  if (rainLines && ((rainLines.geometry.getAttribute('position') as THREE.BufferAttribute).count / 2) === count) return;
-  if (rainLines) { scene.remove(rainLines); rainLines.geometry.dispose(); rainLines = null; rainVel = null; }
-  if (!count) return;
-  const pos = new Float32Array(count * 6);
-  rainVel = new Float32Array(count);
-  for (let i = 0; i < count; i++) {
-    const x = (Math.random() - 0.5) * RAIN_BOX, y = Math.random() * 26, z = (Math.random() - 0.5) * RAIN_BOX;
-    pos.set([x, y, z, x + 0.06, y - 0.55, z], i * 6);
-    rainVel[i] = 17 + Math.random() * 8;
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  rainLines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
-    color: 0xa9c8ff, transparent: true, opacity: 0.42, depthWrite: false,
-  }));
-  rainLines.frustumCulled = false;
-  scene.add(rainLines);
-}
-// Wet-look ground sheen (cheap: one translucent plane, rain only).
-const wetSheen = new THREE.Mesh(
-  new THREE.PlaneGeometry(232, 232),
-  new THREE.MeshBasicMaterial({ color: 0x8fb8ff, transparent: true, opacity: 0.07, depthWrite: false }),
-);
-wetSheen.rotation.x = -Math.PI / 2;
-wetSheen.position.y = 0.04;
-wetSheen.visible = false;
-wetSheen.renderOrder = 1;
-scene.add(wetSheen);
-function updateRain(dt: number) {
-  if (!rainLines || !rainVel) return;
-  const attr = rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
-  const arr = attr.array as Float32Array;
-  const cx = camera.position.x, cz = camera.position.z;
-  for (let i = 0; i < rainVel.length; i++) {
-    const j = i * 6;
-    arr[j + 1] -= rainVel[i] * dt;
-    arr[j + 4] -= rainVel[i] * dt;
-    if (arr[j + 1] < 0) {
-      const x = cx + (Math.random() - 0.5) * RAIN_BOX;
-      const z = cz + (Math.random() - 0.5) * RAIN_BOX;
-      const y = 20 + Math.random() * 8;
-      arr[j] = x; arr[j + 1] = y; arr[j + 2] = z;
-      arr[j + 3] = x + 0.06; arr[j + 4] = y - 0.55; arr[j + 5] = z;
-    }
-  }
-  attr.needsUpdate = true;
-}
 
 // ============================== Seeker abilities ==============================
 // One mystery ability per seeker per round, NOT told which. Firing it
@@ -1325,12 +1244,10 @@ function buildRoster() {
 
 function startRound() {
   // ONE mode, ONE map, every entry point (solo PLAY, PLAY AGAIN, host
-  // START, guest 'again'). Host rolls the weather and broadcasts it.
+  // START, guest 'again'). No weather indoors (Dawud's order).
   game.mode = forceMode(game.mode);
-  game.weather = rollWeather();
   hideKillCamSpectate();
-  rebuildWorld(CITY_MAP);
-  applyWeather();
+  rebuildWorld(ROOM_MAP);
   resetRangeDrop();
   buildRoster();
   const hiders = game.actors.filter(a => a.role === 'hider');
@@ -1341,7 +1258,7 @@ function startRound() {
   });
   seekers.forEach((a, i) => {
     a.pos.set(world.seekerSpawn.x + (i - (seekers.length - 1) / 2) * 4.5, 0, world.seekerSpawn.z);
-    a.yaw = Math.PI; // face into the city (-Z is yaw PI with our convention: dir=(sin,cos) -> (0,-1))
+    a.yaw = Math.PI; // face into the room (-Z is yaw PI with our convention: dir=(sin,cos) -> (0,-1))
   });
   for (const a of game.actors) {
     a.hp = maxHpForMode(ACTIVE_MODE); a.alive = true;
@@ -1386,17 +1303,16 @@ function startRound() {
   sunsetWarned = false;
   game.startedAt = nowS();
   if (mode === 'host') {
-    net.broadcast({ t: 'start', roster: rosterMsg(), phaseEndsIn: SPIN_SECS + HIDE_TIME, gameMode: ACTIVE_MODE, map: CITY_MAP, weather: game.weather });
+    net.broadcast({ t: 'start', roster: rosterMsg(), phaseEndsIn: SPIN_SECS + HIDE_TIME, gameMode: ACTIVE_MODE, map: ROOM_MAP });
   }
   const me = localActor();
   hideAllScreens();
   showRoleSpinner(me?.role ?? 'hider', () => {
     showGameUI();
     sfx.hideStart();
-    const wlabel = weatherById(game.weather).label;
-    centerMsg((me?.role === 'seeker'
+    centerMsg(me?.role === 'seeker'
       ? 'TARGET RANGE: shoot targets for bonus coins. Mystery ability unlocks at night.'
-      : `RUN AND HIDE. ${HIDE_TIME} seconds.`) + (wlabel ? ` ${wlabel} coming.` : ''), 4200);
+      : `RUN AND HIDE. ${HIDE_TIME} seconds.`, 4200);
     updateAbilityButton();
   });
 }
@@ -1795,18 +1711,17 @@ function simulate(dt: number) {
     game.huntStartedAt = now;
     game.phaseEndsAt = now + modeById(ACTIVE_MODE).huntTime;
     beginRangeDrop(); // walls drop, range disappears, seekers released
-    banner(weatherById(game.weather).label || 'NIGHT FALLS');
+    banner('NIGHT FALLS');
     centerMsg('Seekers released. Hiders, fight back.'
       + (localActor()?.role === 'seeker' ? ' Tap ABILITY to fire your mystery ability.' : ''), 3600);
     sfx.night();
-    if (game.weather === 'rain') setTimeout(() => sfx.thunder(), 900);
     buildSeekerSweeps();
     for (const a of game.actors) {
       if (a.role === 'seeker' && a.isBot) a.bot.state = 'sweep';
       if (a.role === 'hider' && a.isBot) a.bot.state = 'hidden';
     }
     updateAbilityButton();
-    if (mode === 'host') net.broadcast({ t: 'phase', phase: 'hunt', endsIn: modeById(ACTIVE_MODE).huntTime, weather: game.weather });
+    if (mode === 'host') net.broadcast({ t: 'phase', phase: 'hunt', endsIn: modeById(ACTIVE_MODE).huntTime });
   } else if (game.phase === 'hunt' && now >= game.phaseEndsAt) {
     endRound('hider');
   }
@@ -1842,7 +1757,7 @@ function simulate(dt: number) {
   if (mode === 'host' && now - game.lastBroadcast > 1 / 15) {
     game.lastBroadcast = now;
     net.broadcast({
-      t: 'state', phase: game.phase, endsIn: Math.max(0, game.phaseEndsAt - now), nightT: game.nightT, weather: game.weather,
+      t: 'state', phase: game.phase, endsIn: Math.max(0, game.phaseEndsAt - now), nightT: game.nightT,
       actors: game.actors.map(a => ({
         id: a.id, x: +a.pos.x.toFixed(2), y: +a.pos.y.toFixed(2), z: +a.pos.z.toFixed(2),
         yaw: +a.yaw.toFixed(3), pitch: +a.pitch.toFixed(3), hp: Math.round(a.hp),
@@ -1883,9 +1798,9 @@ function stepActor(a: Actor, dt: number, now: number) {
       collideCircle(world, a.pos, 0.42, a.pos.y);
     }
   }
-  // No jump: gravity only settles falls off roof edges. Ramps/steps
+  // No jump: gravity only settles falls off furniture edges. Ramps/steps
   // snap up; small drops snap down; big drops fall and land.
-  const groundY = groundHeightAt(world, a.pos.x, a.pos.z);
+  const groundY = groundHeightAt(world, a.pos.x, a.pos.z, a.pos.y);
   if (a.pos.y > groundY + 0.55) {
     a.velY -= 14 * dt;
     a.pos.y += a.velY * dt;
@@ -1918,8 +1833,8 @@ function stepActor(a: Actor, dt: number, now: number) {
 }
 
 // ============================== Bot AI ==============================
-// Seekers: systematic sweep of scored hide spots (alleys, shadows,
-// rooftops, behind cover) in a nearest-neighbour tour, split between
+// Seekers: systematic sweep of scored hide spots (under bed, shelves,
+// desk, castle, behind cover) in a nearest-neighbour tour, split between
 // the two seekers so they cover different halves; investigate shots
 // and scope glints; fair aim (reaction delay + first-shot wobble).
 // Hiders: strong standing spots, freeze while watched, relocate when
@@ -1969,7 +1884,7 @@ function botMoveToward(a: Actor, target: THREE.Vector3, dt: number, sprint = fal
   a.input.sprint = sprint;
   return dist;
 }
-/** Move toward a target, routing via ramp waypoints for rooftops. */
+/** Move toward a target, routing via ramp waypoints for high ground. */
 function botNavigate(a: Actor, target: THREE.Vector3, dt: number, sprint = false): number {
   const targetRoof = target.y > 1.5;
   const onRoof = a.pos.y > 1.5;
@@ -2016,8 +1931,8 @@ function botCanSee(a: Actor, target: Actor, _now: number): boolean {
   const dist = a.pos.distanceTo(target.pos);
   const lit = litAmount(world, target.pos);
   // Dark + still + standing in cover = hard to spot; lit / moving /
-  // aiming (glint) = easy. Weather shortens everyone's eyes.
-  let range = (26 + lit * 44) * weatherById(game.weather).botVision;
+  // aiming (glint) = easy.
+  let range = 26 + lit * 44;
   if (!target.moving) range *= 0.72;
   if (target.aiming) range *= 1.25;
   if (target.sprinting) range *= 1.15;
@@ -2182,7 +2097,7 @@ function botThink(a: Actor, dt: number, now: number) {
     }
     if (!seen) {
       for (const e of enemies) {
-        if (!e.aiming || a.pos.distanceTo(e.pos) > weatherById(game.weather).glintDist) continue;
+        if (!e.aiming || a.pos.distanceTo(e.pos) > 70) continue;
         if (hasLOS(world, a.eyePos(new THREE.Vector3()), e.eyePos(new THREE.Vector3()))) {
           b.lastSeenPos.copy(e.pos);
           b.lastSeenAt = now;
@@ -2546,7 +2461,7 @@ let camFov = 62;
 function updateCamera(dt: number) {
   const me = localActor();
   if (!me || game.phase === 'menu' || game.phase === 'lobby') {
-    // menu orbit over the city
+    // menu orbit over the room
     const t = performance.now() / 1000 * 0.07;
     camera.position.set(Math.sin(t) * 74, 42, Math.cos(t) * 74);
     camera.lookAt(0, 2, 0);
@@ -3229,7 +3144,7 @@ function showRoleSpinner(final: Role, onDone: () => void) {
   const overlay = $('roleSpin');
   const win = $('roleSpinWindow');
   const txt = $('roleSpinText');
-  $('roleSpinMode').textContent = 'NIGHT HUNT'; // mode only — one city map, no map roll to announce
+  $('roleSpinMode').textContent = 'NIGHT HUNT'; // mode only — one bedroom map, no map roll to announce
   $('roleSpinHint').textContent = 'Spinning…';
   win.classList.remove('lockedHider', 'lockedSeeker');
   overlay.classList.remove('hidden');
@@ -3634,10 +3549,8 @@ function wireNet() {
       if (game.phase === 'lobby') refreshLobby();
     } else if (msg.t === 'start') {
       game.mode = forceMode(msg.gameMode);
-      game.weather = weatherById(msg.weather).id;
       hideKillCamSpectate();
-      rebuildWorld(CITY_MAP);
-      applyWeather();
+      rebuildWorld(ROOM_MAP);
       resetRangeDrop();
       buildGuestRoster(msg.roster);
       game.phase = 'hide';
@@ -3649,14 +3562,12 @@ function wireNet() {
       hideAllScreens();
       showRoleSpinner(me?.role ?? 'hider', () => {
         showGameUI();
-        const wlabel = weatherById(game.weather).label;
-        centerMsg((me?.role === 'seeker'
+        centerMsg(me?.role === 'seeker'
           ? 'TARGET RANGE: shoot targets for bonus coins. Mystery ability unlocks at night.'
-          : `RUN AND HIDE. ${HIDE_TIME} seconds.`) + (wlabel ? ` ${wlabel} coming.` : ''), 4200);
+          : `RUN AND HIDE. ${HIDE_TIME} seconds.`, 4200);
         updateAbilityButton();
       });
     } else if (msg.t === 'state') {
-      if (msg.weather && msg.weather !== game.weather) { game.weather = weatherById(msg.weather).id; applyWeather(); }
       if (msg.phase === 'hunt' && game.phase !== 'hunt') { beginRangeDrop(); game.huntStartedAt = nowS(); }
       game.phase = msg.phase;
       game.phaseEndsAt = nowS() + msg.endsIn;
@@ -3684,13 +3595,11 @@ function wireNet() {
         game.phase = 'hunt';
         game.phaseEndsAt = nowS() + msg.endsIn;
         beginRangeDrop(); // walls drop here too, same moment as host
-        if (msg.weather) { game.weather = weatherById(msg.weather).id; applyWeather(); }
         game.huntStartedAt = nowS();
-        banner(weatherById(game.weather).label || 'NIGHT FALLS');
+        banner('NIGHT FALLS');
         centerMsg('Seekers released. Hiders, fight back.'
           + (localActor()?.role === 'seeker' ? ' Tap ABILITY to fire your mystery ability.' : ''), 3600);
         sfx.night();
-        if (game.weather === 'rain') setTimeout(() => sfx.thunder(), 900);
         updateAbilityButton();
       }
     } else if (msg.t === 'shot') {
@@ -3808,7 +3717,7 @@ function loop() {
     if (inGame && !spinnerActive) {
       for (const a of game.actors) {
         if (!a.alive || !a.moving) continue;
-        const grounded = a.pos.y <= groundHeightAt(world, a.pos.x, a.pos.z) + 0.05;
+        const grounded = a.pos.y <= groundHeightAt(world, a.pos.x, a.pos.z, a.pos.y) + 0.05;
         if (!grounded) continue;
         const stride = a.sprinting ? 3.4 : 2.6;
         (a as any)._stepAcc = ((a as any)._stepAcc || 0) + dt * Math.max(1, a.speedNow);
@@ -3883,12 +3792,11 @@ function loop() {
   }
   world.setNight(game.nightT);
   world.update(now, dt);
-  updateRain(dt);
   updateRangeDrop(now);
   updateRangeTargets();
   updateRangeHud();
   document.body.style.setProperty('--nightTint', String(game.nightT * 0.32));
-  if (game.phase === 'menu' || game.phase === 'lobby') return; // menu screens cover the city
+  if (game.phase === 'menu' || game.phase === 'lobby') return; // menu screens cover the room
   updateCamera(dt);
   updateEffects(now, dt);
   renderer.render(scene, camera);
@@ -3899,10 +3807,9 @@ function loop() {
   try {
     applyViewport(); // correct 844x390 landscape sizing before first frame
     await loadAllModels();
-    world = buildWorld(scene, CITY_MAP);
-    currentMap = CITY_MAP;
+    world = buildWorld(scene, ROOM_MAP);
+    currentMap = ROOM_MAP;
     applySettings();
-    applyWeather();
     applyViewport();
     wireUI();
     wireNet();
@@ -3919,7 +3826,6 @@ function loop() {
 // Debug/testing hooks (harmless in production)
 (window as any).__ms = {
   game, save, settings, startRound, net, showRoleSpinner, rebuildWorld, setMode: (_m: GameMode) => { game.mode = forceMode(_m); renderModePicker(); return game.mode; },
-  weather: () => game.weather, setWeather: (w: Weather) => { game.weather = weatherById(w).id; applyWeather(); return game.weather; },
   ability: () => { const me = localActor(); return me ? { role: me.role, used: me.abilityUsed, active: abilityActive(me.abilityState, nowS()) } : null; },
   useAbility: () => requestLocalAbility(),
   killCam: () => ({ active: killCam.active, spectateId }),
@@ -3936,6 +3842,10 @@ function loop() {
       .filter(c => c.minZ >= 48.6 && c.maxZ <= 59.3 && Math.abs(c.minX) <= 8.7 && Math.abs(c.maxX) <= 8.7)
       .map(c => ({ h: +c.h.toFixed(3), ghost: !!c.ghost })) : [],
   }),
+  renderInfo: () => {
+    let meshes = 0; scene.traverse((o: any) => { if (o.isMesh) meshes++; });
+    return { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, meshes };
+  },
   cameraState: () => {
     const d = camera.getWorldDirection(new THREE.Vector3());
     return { pos: [camera.position.x, camera.position.y, camera.position.z], dir: [d.x, d.y, d.z], fov: camera.fov };

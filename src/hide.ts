@@ -1,11 +1,12 @@
-// AI hider spot scoring: genuinely concealed spots, not open streets.
+// AI hider spot scoring: genuinely concealed spots in the giant
+// bedroom, not open rug.
 //
 // Every candidate spot is scored on cover (sightlines blocked by nearby
-// colliders), darkness (away from streetlights), distance from the
-// seeker spawn/range, escape routes, and rooftop bonus, with penalties
-// for standing on a road or inside a collider. Bots pick from the top
-// tier with weighted randomness, spread out from each other, so spots
-// are strong but not predictable.
+// furniture), darkness (away from lamps/TV), distance from the seeker
+// range, escape routes, and high-ground bonus (bed/shelf/desk), with
+// penalties for standing in the open or inside a collider. Bots pick
+// from the top tier with weighted randomness, spread out from each
+// other, so spots are strong but not predictable.
 
 import * as THREE from 'three';
 import { World, raycastWorld, litAmount } from './world';
@@ -73,26 +74,27 @@ export function scoreHideSpot(
     const nx = Math.max(c.minX, Math.min(spot.x, c.maxX));
     const nz = Math.max(c.minZ, Math.min(spot.z, c.maxZ));
     const d = Math.hypot(spot.x - nx, spot.z - nz);
-    if (d < 0.45 && c.h > spot.y + 0.9) insideCollider = true;
-    if (d < 2.3 && c.h >= spot.y + 1.45) nearTall++; // tall enough for a standing hider
+    // y0-aware: under-bed / under-shelf spots are legit, not "inside".
+    if (d < 0.45 && c.h > spot.y + 0.9 && (c.y0 ?? 0) < spot.y + 1.2) insideCollider = true;
+    if (d < 2.3 && c.h >= spot.y + 1.45 && (c.y0 ?? 0) < spot.y + 1.45) nearTall++; // tall enough for a standing hider
   }
   cover += Math.min(10, nearTall * 3.5);
-  if (roof) cover += 8; // parapet + height advantage
+  if (roof) cover += 8; // furniture high ground + height advantage
 
   // Escape routes: a few ways out is best; a dead corner or wide-open
   // plaza both score worse.
   const escape = Math.max(0, 12 * (1 - Math.abs(clear - 4) / 7));
 
   const spawnDist = spot.distanceTo(world.seekerSpawn);
-  let distance = Math.min(1, spawnDist / 130) * 18;
+  let distance = Math.min(1, spawnDist / 75) * 18; // 120-unit room
   if (opts.threat) {
-    distance += Math.min(1, spot.distanceTo(opts.threat) / 60) * 15;
+    distance += Math.min(1, spot.distanceTo(opts.threat) / 45) * 15;
   }
   if (opts.from) {
-    // Must actually reach it during the 45s hide phase (roof routes
-    // take longer than the straight line).
+    // Must actually reach it during the 35s hide phase (furniture
+    // ramp routes take longer than the straight line).
     const travel = spot.distanceTo(opts.from) + (roof ? 10 : 0);
-    if (travel > 78) distance -= (travel - 78) * 0.35;
+    if (travel > 62) distance -= (travel - 62) * 0.35;
   }
 
   let total = cover + darkness + distance + escape + (roof ? 6 : 0);
@@ -100,13 +102,8 @@ export function scoreHideSpot(
   // even in the dark, and a spot lit from a streetlight is worse.
   if (blocked < 3) total -= (3 - blocked) * 7;
   if (blocked >= 5 && blocked <= 11) total += 5; // cover on several sides, not boxed in
-  // Standing in a road/avenue is a terrible spot even near a car.
-  if (!roof) {
-    const onRoad = Math.abs(spot.x) < 6 || Math.abs(spot.z) < 6
-      || Math.abs(Math.abs(spot.x) - 36) < 6 || Math.abs(Math.abs(spot.z) - 36) < 6
-      || Math.abs(Math.abs(spot.x) - 72) < 6 || Math.abs(Math.abs(spot.z) - 72) < 6;
-    if (onRoad) total -= 20;
-  }
+  // Standing in the open middle of the rug is a terrible spot.
+  if (!roof && Math.abs(spot.x) < 12 && spot.z > -2 && spot.z < 18 && blocked < 5) total -= 16;
   if (insideCollider) total -= 100;
 
   return {

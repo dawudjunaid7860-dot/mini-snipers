@@ -17,7 +17,7 @@ export const MODES: ModeDef[] = [
     name: 'Night Hunt',
     tagline: 'The classic',
     desc: 'Hide by day, hunt by night. Hiders have snipers too — survive till sunrise or take everyone out.',
-    huntTime: 240, // bigger city sweep (maps CITY_TIMERS)
+    huntTime: 210, // giant bedroom sweep (maps ROOM_TIMERS)
   },
   {
     id: 'oneshot',

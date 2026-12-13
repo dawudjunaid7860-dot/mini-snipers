@@ -16,27 +16,19 @@ interface Pack {
   colormap: string;
 }
 
+// Bedroom build: only characters + blasters ship. The city/suburban/
+// roads/cars packs were deleted with the city map (furniture is
+// procedural in world.ts — see DESIGN.md for the asset note).
 async function loadPacks(): Promise<Pack[]> {
-  const [ca, cb, cc, bl, cia, cib, sua, sub, ra, rb, cars] = await Promise.all([
+  const [ca, cb, cc, bl] = await Promise.all([
     import('./assets-characters-a'),
     import('./assets-characters-b'),
     import('./assets-characters-c'),
     import('./assets-blasters'),
-    import('./assets-city-a'),
-    import('./assets-city-b'),
-    import('./assets-suburban-a'),
-    import('./assets-suburban-b'),
-    import('./assets-roads-a'),
-    import('./assets-roads-b'),
-    import('./assets-cars'),
   ]);
   return [
     { models: { ...ca.models_characters_a, ...cb.models_characters_b, ...cc.models_characters_c }, colormap: ca.colormap_characters },
     { models: bl.models_blasters, colormap: bl.colormap_blasters },
-    { models: { ...cia.models_city_a, ...cib.models_city_b }, colormap: cia.colormap_city },
-    { models: { ...sua.models_suburban_a, ...sub.models_suburban_b }, colormap: sua.colormap_suburban },
-    { models: { ...ra.models_roads_a, ...rb.models_roads_b }, colormap: ra.colormap_roads },
-    { models: cars.models_cars, colormap: cars.colormap_cars },
   ];
 }
 
