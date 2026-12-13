@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-12 — Home page full screen (no letterbox bars)
+- Dawud: "Why isn't it full screen fix this and the buttons overlap
+  and go over the borders fix that" — the home stage kept the art's
+  1206x679 aspect with blurred fill bars on wider phones. Now the
+  stage fills the whole viewport edge-to-edge and the art fills the
+  stage (a cover crop would cut the logo and bottom button row on
+  ~2.16:1 phones). %-positioned hit buttons scale with the stage, so
+  they stay glued to the painted buttons; every painted button keeps
+  its in-art margin inside the screen borders. Coin counter and
+  record respect safe-area insets. Verified full-bleed + hit-tests +
+  all buttons inside at 844x390, 932x430, 667x375, 1180x820.
+  Shop/customize/settings/lobby already fill the screen (.screen is
+  fixed inset 0); screenshot-checked shop + settings.
+
 ## 2026-12-12 — Walk-bounce fix, flashlight tracking, smarter AI, room detail, new home art + logo
 - Dawud: "when I walk it looks like I'm jumping nonstop" — root cause
   was the Kenney walk/sprint clips bouncing the root bone. Root motion
