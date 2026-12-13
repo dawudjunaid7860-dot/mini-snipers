@@ -40,7 +40,7 @@ export interface World {
   dispose: () => void;           // remove everything from the scene
 }
 
-const BOUNDS = 60;
+const BOUNDS = 84; // expanded arena (was 60): outer ring of blocks
 
 function addProp(
   world: World, name: string, x: number, z: number, rotY: number,
@@ -127,9 +127,9 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
 
   // Park patches (bright color pops)
   const patchCols = def.patchCols;
-  [[-44, -44], [44, -44], [-44, 44], [44, 44]].forEach(([x, z], i) => {
+  [[-62, -62], [62, -62], [-62, 62], [62, 62]].forEach(([x, z], i) => {
     const p = new THREE.Mesh(
-      new THREE.CircleGeometry(15, 24),
+      new THREE.CircleGeometry(18, 24),
       new THREE.MeshLambertMaterial({ color: patchCols[i] }),
     );
     p.rotation.x = -Math.PI / 2;
@@ -143,7 +143,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   const walkCols = def.walkCols;
   let walkIdx = 0;
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    for (const [cx, cz, w, d] of [[18, 18, 24, 24], [51, 18, 18, 24], [18, 51, 24, 18], [51, 51, 18, 18]] as const) {
+    for (const [cx, cz, w, d] of [[18, 18, 24, 24], [51, 18, 18, 24], [18, 51, 24, 18], [51, 51, 18, 18], [74, 18, 16, 24], [18, 74, 24, 16], [74, 51, 16, 18], [51, 74, 18, 16], [74, 74, 16, 16]] as const) {
       const curb = new THREE.Mesh(
         new THREE.BoxGeometry(w + 0.55, 0.09, d + 0.55),
         new THREE.MeshLambertMaterial({ color: 0x8d99ad }),
@@ -171,12 +171,13 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     r.rotation.y = rotY;
     group.add(r);
   };
-  const crossings = new Set(['0,0', '36,0', '-36,0', '0,36', '0,-36', '36,36', '36,-36', '-36,36', '-36,-36']);
-  for (let i = -4; i <= 4; i++) {
+  const crossings = new Set<string>();
+  for (const a of [0, -36, 36, -60, 60]) for (const b of [0, -36, 36, -60, 60]) crossings.add(`${a},${b}`);
+  for (let i = -6; i <= 6; i++) {
     const c = i * TILE;
     if (!crossings.has(`${c},0`)) roadAt(c, 0, Math.PI / 2);
     if (!crossings.has(`0,${c}`)) roadAt(0, c, 0);
-    for (const a of [-36, 36]) {
+    for (const a of [-36, 36, -60, 60]) {
       if (!crossings.has(`${a},${c}`)) roadAt(a, c, 0);
       if (!crossings.has(`${c},${a}`)) roadAt(c, a, Math.PI / 2);
     }
@@ -210,6 +211,15 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     [13, 18, Math.PI, 10, 'shop', 1.7], [25, 18, Math.PI, 9, 'shop', 1.55],
     [50, 18, -Math.PI / 2, 12, 'shop', 1.9], [18, 50, -Math.PI / 2, 11, 'shop', 1.8],
     [50, 50, 0, 15, 'sky', 2.2],
+    // Outer ring (expanded arena): more blocks, alleys and landmarks
+    [-74, -18, Math.PI / 2, 11, 'shop', 1.8], [-74, -50, Math.PI / 2, 8, 'house', 1.35],
+    [-18, -74, 0, 12, 'shop', 1.9], [-50, -74, 0, 8, 'house', 1.35], [-74, -74, 0, 16, 'sky', 2.3],
+    [74, -18, -Math.PI / 2, 8, 'house', 1.35], [74, -50, -Math.PI / 2, 12, 'shop', 1.9],
+    [18, -74, 0, 8, 'house', 1.35], [50, -74, Math.PI, 11, 'shop', 1.8], [74, -74, 0, 14, 'shop', 2.0],
+    [-74, 18, Math.PI / 2, 8, 'house', 1.35], [-74, 50, Math.PI / 2, 12, 'shop', 1.9],
+    [-18, 74, Math.PI, 8, 'house', 1.35], [-50, 74, 0, 11, 'shop', 1.8], [-74, 74, 0, 14, 'shop', 2.0],
+    [74, 18, -Math.PI / 2, 11, 'shop', 1.8], [74, 50, -Math.PI / 2, 8, 'house', 1.35],
+    [18, 74, Math.PI, 11, 'shop', 1.8], [50, 74, 0, 8, 'house', 1.35], [74, 74, 0, 16, 'sky', 2.3],
   ];
   let si = 0, hi = 0;
   const buildingInfo: { x: number; z: number; rot: number; w: number; d: number; top: number; kind: string }[] = [];
@@ -226,13 +236,13 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     // and windows stay person-sized); footprint narrowed to fit the block.
     const fullH = hh * hs * def.towerScale;
     const fs = Math.min(0.68, 1.02 / hs); // preserve block footprint
-    const g = addProp(world, name, x, z, rot, fullH, { shrink: 0.95, footprintScale: fs, tint: buildingTints[bi % buildingTints.length] });
+    const g = addProp(world, name, x, z, rot, fullH, { shrink: 1.0, footprintScale: fs, tint: buildingTints[bi % buildingTints.length] });
     const size: THREE.Vector3 = g.userData.size;
     const bw = size.x * fs, bd = size.z * fs;
     buildingInfo.push({ x, z, rot, w: bw, d: bd, top: fullH, kind: k });
     // Ground plinth + roof cap so buildings sit on the block, not float
     // or end in a raw cut edge.
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.7, 0.55, bd + 0.7),
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.24, 0.55, bd + 0.24),
       new THREE.MeshStandardMaterial({ color: 0x9aa7ba, roughness: 0.85 }));
     plinth.position.set(x, 0.27, z);
     plinth.rotation.y = rot;
@@ -255,16 +265,18 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     ['car-suv', -48, -3.4, Math.PI / 2], ['car-sedan', 39.4, -18, 0], ['car-hatchback', -39.4, 18, 0],
     ['car-suv', 18, 39.4, Math.PI / 2], ['car-sedan', -18, -39.4, Math.PI / 2],
     ['car-hatchback', 52, -39.4, Math.PI / 2], ['car-suv', -52, 39.4, Math.PI / 2],
+    ['car-sedan', -70, 3.4, Math.PI / 2], ['car-suv', 70, -3.4, Math.PI / 2], ['car-hatchback', 3.4, -70, 0],
+    ['car-sedan', 63.4, 30, 0], ['car-suv', -63.4, -30, 0], ['car-hatchback', 30, 63.4, Math.PI / 2],
   ];
-  for (const [n, x, z, r] of cars) addProp(world, n, x, z, r, n === 'car-suv' ? 1.72 : 1.48, { shrink: 0.9 });
+  for (const [n, x, z, r] of cars) addProp(world, n, x, z, r, n === 'car-suv' ? 1.72 : 1.48, { shrink: 0.97 });
 
-  const crates: [number, number][] = [[-9, -9], [9, 9], [-9, 10], [10, -10], [-19, -13], [19, 13], [19, -23], [-19, 23], [44, -12], [-44, 12], [12, 44], [-12, -44], [55, 28], [-55, -28]];
+  const crates: [number, number][] = [[-9, -9], [9, 9], [-9, 10], [10, -10], [-19, -13], [19, 13], [19, -23], [-19, 23], [44, -12], [-44, 12], [12, 44], [-12, -44], [55, 28], [-55, -28], [68, -28], [-68, 28], [28, 68], [-28, -68], [68, 68], [-68, -68], [12, -68], [-12, 68]];
   for (const [x, z] of crates) {
-    addProp(world, 'crate-medium', x, z, Math.random() * 0.6, 1.08, { shrink: 0.9, castShadow: false, footprintScale: 0.62 });
-    addProp(world, 'crate-small', x + 1.15, z + 0.55, 0.4, 0.72, { shrink: 0.9, castShadow: false, footprintScale: 0.7 });
+    addProp(world, 'crate-medium', x, z, Math.random() * 0.6, 1.08, { shrink: 0.97, castShadow: false, footprintScale: 0.62 });
+    addProp(world, 'crate-small', x + 1.15, z + 0.55, 0.4, 0.72, { shrink: 0.97, castShadow: false, footprintScale: 0.7 });
   }
-  const dumpsters: [number, number, number][] = [[-19, -24, 0], [19, 24, Math.PI / 2], [44, 24, 0], [-44, -24, Math.PI / 2], [24, -44, 0], [-24, 44, Math.PI / 2]];
-  for (const [x, z, r] of dumpsters) addProp(world, 'dumpster', x, z, r, 1.28, { shrink: 0.92, footprintScale: 0.8 });
+  const dumpsters: [number, number, number][] = [[-19, -24, 0], [19, 24, Math.PI / 2], [44, 24, 0], [-44, -24, Math.PI / 2], [24, -44, 0], [-24, 44, Math.PI / 2], [68, 44, 0], [-68, -44, Math.PI / 2], [44, -68, 0], [-44, 68, Math.PI / 2]];
+  for (const [x, z, r] of dumpsters) addProp(world, 'dumpster', x, z, r, 1.28, { shrink: 0.97, footprintScale: 0.8 });
 
   // Trees everywhere (trunk collider only)
   const treeSpots: [number, number][] = [
@@ -272,6 +284,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     [-44, -8], [44, 8], [-8, 44], [8, -44], [-56, -36], [56, -36], [-56, 36], [56, 36],
     [-36, -56], [36, -56], [-36, 56], [36, 56], [-57, -57], [57, -57], [-57, 57], [57, 57],
     [-13, -27], [13, 27], [-27, 13], [27, -13], [44, -28], [-44, 28],
+    [-68, -8], [68, 8], [-8, 68], [8, -68], [-68, 36], [68, -36], [-36, 68], [36, -68], [-80, -80], [80, 80], [-80, 80], [80, -80],
   ];
   // Extra trees for forest-style maps, on block interiors (off the roads).
   if (def.extraTrees > 0) {
@@ -286,20 +299,20 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   }
   treeSpots.forEach(([x, z], i) => {
     addProp(world, i % 2 ? 'tree-large' : 'tree-small', x, z, i * 1.3, (i % 2 ? 5.6 : 4.2) * def.treeScale, { collide: false, tint: def.treeTint, tintMix: def.id === 'city' || def.id === 'forest' ? 0 : 0.55 });
-    world.colliders.push({ minX: x - 0.35, maxX: x + 0.35, minZ: z - 0.35, maxZ: z + 0.35, h: 3 });
+    world.colliders.push({ minX: x - 0.42, maxX: x + 0.42, minZ: z - 0.42, maxZ: z + 0.42, h: 3 });
   });
 
   // Fences + barriers + cones (low cover you can crouch behind)
-  const fences: [number, number, number][] = [[-20, -10, 0], [20, 10, 0], [-10, 20, Math.PI / 2], [10, -20, Math.PI / 2], [46, 28, 0.7], [-46, -28, 0.7], [28, -46, 0], [-28, 46, Math.PI / 2]];
-  for (const [x, z, r] of fences) addProp(world, 'fence', x, z, r, 1.18, { shrink: 0.95 });
-  const barriers: [number, number, number][] = [[-14, 3.6, Math.PI / 2], [14, -3.6, Math.PI / 2], [3.6, 14, 0], [-3.6, -14, 0], [32.6, 18, 0], [-32.6, -18, 0], [18, 32.6, Math.PI / 2], [-18, -32.6, Math.PI / 2]];
-  for (const [x, z, r] of barriers) addProp(world, 'construction-barrier', x, z, r, 1.02, { shrink: 0.9, footprintScale: 0.75 });
-  [[-6, 6], [6, -6], [-6, -18], [18, 6], [6, 18], [-18, -6], [42, 42], [-42, -42], [42, -6], [-42, 6]].forEach(([x, z]) =>
-    addProp(world, 'construction-cone', x, z, 0, 0.62, { collide: false, castShadow: false }));
+  const fences: [number, number, number][] = [[-20, -10, 0], [20, 10, 0], [-10, 20, Math.PI / 2], [10, -20, Math.PI / 2], [46, 28, 0.7], [-46, -28, 0.7], [28, -46, 0], [-28, 46, Math.PI / 2], [68, -18, 0], [-68, 18, Math.PI / 2], [18, 68, 0], [-18, -68, Math.PI / 2]];
+  for (const [x, z, r] of fences) addProp(world, 'fence', x, z, r, 1.18, { shrink: 1.0 });
+  const barriers: [number, number, number][] = [[-14, 3.6, Math.PI / 2], [14, -3.6, Math.PI / 2], [3.6, 14, 0], [-3.6, -14, 0], [32.6, 18, 0], [-32.6, -18, 0], [18, 32.6, Math.PI / 2], [-18, -32.6, Math.PI / 2], [56.6, 18, 0], [-56.6, -18, 0], [18, 56.6, Math.PI / 2], [-18, -56.6, Math.PI / 2]];
+  for (const [x, z, r] of barriers) addProp(world, 'construction-barrier', x, z, r, 1.02, { shrink: 0.97, footprintScale: 0.75 });
+  [[-6, 6], [6, -6], [-6, -18], [18, 6], [6, 18], [-18, -6], [42, 42], [-42, -42], [42, -6], [-42, 6], [66, 6], [-66, -6], [6, 66], [-6, -66]].forEach(([x, z]) =>
+    addProp(world, 'construction-cone', x, z, 0, 0.62, { shrink: 0.85, castShadow: false }));
 
   // Traffic lights at the crossroads
-  [[7, 7], [-7, -7], [7, -7], [-7, 7], [43, 43], [-43, -43], [43, -43], [-43, 43]].forEach(([x, z], i) =>
-    addProp(world, 'traffic-light', x, z, i * Math.PI / 2, 3.4, { collide: false, castShadow: false }));
+  [[7, 7], [-7, -7], [7, -7], [-7, 7], [43, 43], [-43, -43], [43, -43], [-43, 43], [67, 7], [-67, -7], [7, 67], [-7, -67]].forEach(([x, z], i) =>
+    addProp(world, 'traffic-light', x, z, i * Math.PI / 2, 3.4, { shrink: 0.5, castShadow: false }));
 
   // Boundary hedge (visual) + invisible walls via bounds clamp
   const hedgeMat = new THREE.MeshLambertMaterial({ color: def.hedge });
@@ -327,6 +340,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   const garages: { x: number; z: number; rampDir: 1 | -1 }[] = [
     { x: 11, z: -28, rampDir: 1 }, { x: -11, z: 28, rampDir: -1 },
     { x: 29, z: 10, rampDir: -1 }, { x: -29, z: -10, rampDir: 1 },
+    { x: 63, z: -44, rampDir: 1 }, { x: -63, z: 44, rampDir: -1 },
   ];
   for (const gr of garages) {
     const W = 9, D = 7;
@@ -490,12 +504,13 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   group.add(highFx);
   if (def.id === 'snow') {
     const moundMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    [[-20, -30], [24, 30], [-34, 8], [34, -8], [8, 34], [-8, -34], [46, 46], [-46, -46]].forEach(([x, z]) => {
+    [[-20, -30], [24, 30], [-34, 8], [34, -8], [8, 34], [-8, -34], [46, 46], [-46, -46], [66, -34], [-66, 34], [34, 66], [-34, -66]].forEach(([x, z]) => {
       const m = new THREE.Mesh(new THREE.SphereGeometry(2.6, 14, 10), moundMat);
       m.scale.y = 0.32;
       m.position.set(x, 0, z);
       m.receiveShadow = true;
       group.add(m);
+      world.colliders.push({ minX: x - 2.2, maxX: x + 2.2, minZ: z - 2.2, maxZ: z + 2.2, h: 0.85 });
     });
     const iceMat = new THREE.MeshStandardMaterial({ color: 0xbfe6ff, roughness: 0.15, metalness: 0.1 });
     [[0, -18], [18, 0], [-18, 18]].forEach(([x, z]) => {
@@ -517,7 +532,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     foam.position.set(0, 0.035, -61.2);
     group.add(foam);
     const umbCols = [0xff5964, 0xffd23f, 0x22d3ee, 0xff8fd8];
-    [[-24, -30], [24, 30], [-34, 20], [34, -20]].forEach(([x, z], i) => {
+    [[-24, -30], [24, 30], [-34, 20], [34, -20], [64, -52], [-64, 52], [52, 64], [-52, -64]].forEach(([x, z], i) => {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.6, 8),
         new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }));
       pole.position.set(x, 1.3, z);
@@ -531,7 +546,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     });
   } else if (def.id === 'space') {
     const craterMat = new THREE.MeshLambertMaterial({ color: 0x5d5f7d });
-    [[-22, -26], [26, 24], [-30, 30], [12, -34]].forEach(([x, z]) => {
+    [[-22, -26], [26, 24], [-30, 30], [12, -34], [62, -30], [-62, 30], [30, 62], [-30, -62]].forEach(([x, z]) => {
       const rim = new THREE.Mesh(new THREE.TorusGeometry(3.2, 0.55, 8, 22), craterMat);
       rim.rotation.x = Math.PI / 2;
       rim.position.set(x, 0.1, z);
@@ -542,6 +557,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
       pit.rotation.x = -Math.PI / 2;
       pit.position.set(x, 0.025, z);
       group.add(pit);
+      world.colliders.push({ minX: x - 3.4, maxX: x + 3.4, minZ: z - 3.4, maxZ: z + 3.4, h: 0.65 });
     });
   }
   // glowing crystals (moon) / flowers (others) — small color pops
@@ -552,7 +568,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   });
   const crystals: THREE.Mesh[] = [];
   if (def.id === 'space') {
-    [[-16, -12], [16, 12], [-40, 24], [40, -24], [24, -40], [-24, 40]].forEach(([x, z]) => {
+    [[-16, -12], [16, 12], [-40, 24], [40, -24], [24, -40], [-24, 40], [64, 16], [-64, -16], [16, -64], [-16, 64]].forEach(([x, z]) => {
       for (let i = 0; i < 3; i++) {
         const c = new THREE.Mesh(new THREE.ConeGeometry(0.32 - i * 0.07, 1.5 - i * 0.32, 6), crystalMat);
         c.position.set(x + (i - 1) * 0.5, (1.5 - i * 0.32) / 2 - 0.14, z + (i % 2) * 0.4);
@@ -575,8 +591,8 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   const coneMeshes: THREE.Mesh[] = [];
   const lampSpots: [number, number, number][] = [
     [-18, 6.4, Math.PI], [18, -6.4, 0], [6.4, -18, -Math.PI / 2], [-6.4, 18, Math.PI / 2],
-    [-52, -6.4, 0], [52, 6.4, Math.PI], [6.4, 52, -Math.PI / 2], [-6.4, -52, Math.PI / 2],
-    [29.6, -18, Math.PI / 2], [-29.6, 18, -Math.PI / 2], [18, 29.6, Math.PI], [-18, -29.6, 0],
+    [-76, -6.4, 0], [76, 6.4, Math.PI], [6.4, 76, -Math.PI / 2], [-6.4, -76, Math.PI / 2],
+    [53.6, -18, Math.PI / 2], [-53.6, 18, -Math.PI / 2], [18, 53.6, Math.PI], [-18, -53.6, 0],
   ];
   for (const [x, z, r] of lampSpots) {
     addProp(world, 'light-curved', x, z, r, 4.6, { collide: false, castShadow: false });
@@ -780,7 +796,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   const topSunset = new THREE.Color(0x5a4fcf);
   const topNight = new THREE.Color(0x0d1445);
   scene.background = skyDay.clone();
-  scene.fog = new THREE.Fog(skyDay.clone(), 78, 215);
+  scene.fog = new THREE.Fog(skyDay.clone(), 95, 270);
 
   const hemi = new THREE.HemisphereLight(0xcfeaff, 0x3fae4e, 1.05);
   group.add(hemi);
@@ -788,8 +804,8 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
   sun.position.set(46, 68, 28);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -72; sun.shadow.camera.right = 72;
-  sun.shadow.camera.top = 72; sun.shadow.camera.bottom = -72;
+  sun.shadow.camera.left = -95; sun.shadow.camera.right = 95;
+  sun.shadow.camera.top = 95; sun.shadow.camera.bottom = -95;
   sun.shadow.camera.far = 190;
   sun.shadow.bias = -0.0003;
   sun.shadow.normalBias = 0.035;
@@ -856,6 +872,7 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
     new THREE.Vector3(-14, 0, 14), new THREE.Vector3(14, 0, 14),
     new THREE.Vector3(0, 0, -20), new THREE.Vector3(-20, 0, 0),
     new THREE.Vector3(44, 0, -14), new THREE.Vector3(-44, 0, 14),
+    new THREE.Vector3(-68, 0, -68), new THREE.Vector3(68, 0, 68),
   ];
   // Hide spots: alleys between paired buildings, behind towers, by cars,
   // crates, dumpsters and trees — spread across the whole bigger city.
@@ -870,23 +887,28 @@ export function buildWorld(scene: THREE.Scene, mapId = 'city'): World {
       [sx * 44, sz * 50],        // beside corner tower
       [sx * 50, sz * 44],        // front of corner tower
       [sx * 28, sz * 28],        // trees at block corner
+      [sx * 67, sz * 18],        // outer alley
+      [sx * 74, sz * 33],        // between outer buildings
+      [sx * 33, sz * 74],        // outer back street
+      [sx * 80, sz * 80],        // far corner
+      [sx * 63, sz * 63],        // outer block corner trees
     );
   }
   hs.push(
     [-22, 5.8], [20, -5.8], [5.8, -24], [-5.8, 26], [48, 5.8], [-48, -5.8],
     [41.8, -18], [-41.8, 18], [18, 41.8], [-18, -41.8],
-    [-10.6, -9], [10.6, 9], [45.6, -12], [-45.6, 12],
+    [-10.6, -9], [10.6, 9], [45.6, -12], [-45.6, 12], [69.6, -28], [-69.6, 28], [28, 69.6], [-28, -69.6],
   );
   world.hideSpots = hs.map(([x, z]) => new THREE.Vector3(x, 0, z));
   // Rooftop hide spots (bots navigate via roofAccess waypoints)
   for (const ra of world.roofAccess) world.hideSpots.push(ra.spot.clone());
   world.patrolPoints = [];
-  for (const x of [-36, 0, 36]) for (const z of [-36, 0, 36]) {
+  for (const x of [-60, -36, 0, 36, 60]) for (const z of [-60, -36, 0, 36, 60]) {
     world.patrolPoints.push(new THREE.Vector3(x, 0, z));
   }
   world.patrolPoints.push(
-    new THREE.Vector3(-52, 0, 0), new THREE.Vector3(52, 0, 0),
-    new THREE.Vector3(0, 0, -52), new THREE.Vector3(0, 0, 44),
+    new THREE.Vector3(-76, 0, 0), new THREE.Vector3(76, 0, 0),
+    new THREE.Vector3(0, 0, -76), new THREE.Vector3(0, 0, 44),
     new THREE.Vector3(-18, 0, 0), new THREE.Vector3(18, 0, 0),
     new THREE.Vector3(0, 0, -18), new THREE.Vector3(0, 0, 18),
     new THREE.Vector3(-19, 0, -18), new THREE.Vector3(19, 0, 18),

@@ -470,6 +470,10 @@ class Actor {
   // net interpolation targets
   netPos = new THREE.Vector3();
   netYaw = 0;
+  // Death freeze: captured the first frame the actor is dead so the
+  // body lays still where it fell instead of following look/net yaw.
+  deathYaw: number | null = null;
+  deathPos = new THREE.Vector3();
   // bot brain
   bot = {
     state: 'idle' as string,
@@ -596,6 +600,12 @@ class Actor {
     const next = this.actions.get(name);
     if (!next) return;
     const prev = this.actions.get(this.curAnim);
+    if (name === 'die') {
+      // Fall once and stay down. The default looping made the body
+      // repeatedly fall/get up — the "moving like crazy" death flail.
+      next.setLoop(THREE.LoopOnce, 1);
+      next.clampWhenFinished = true;
+    }
     next.reset().setEffectiveWeight(1).fadeIn(fade).play();
     if (prev && prev !== next) prev.fadeOut(fade);
     this.curAnim = name;
@@ -611,11 +621,29 @@ class Actor {
   height(): number { return this.crouching ? 1.15 : 1.72; }
 
   updateVisual(dt: number, time: number, nightT: number, local: Actor | null) {
-    this.group.position.copy(this.pos);
-    this.group.rotation.y = this.yaw;
+    if (this.alive) {
+      this.deathYaw = null;
+      this.group.position.copy(this.pos);
+      this.group.rotation.y = this.yaw;
+    } else {
+      // Dead: lay still where they fell. Capture spot + facing once;
+      // look input / net interpolation must not spin or slide the body.
+      if (this.deathYaw === null) {
+        this.deathYaw = this.yaw;
+        this.deathPos.copy(this.pos);
+        this.moving = false; this.sprinting = false;
+        this.aiming = false; this.crouching = false;
+        this.velY = 0;
+      }
+      // Settle to the ground if killed mid-jump, then stop completely.
+      const gy = groundHeightAt(world, this.deathPos.x, this.deathPos.z);
+      if (this.deathPos.y > gy) this.deathPos.y = Math.max(gy, this.deathPos.y - 9 * dt);
+      this.group.position.copy(this.deathPos);
+      this.group.rotation.y = this.deathYaw;
+    }
     this.gunGroup.rotation.x = -this.pitch;
     const scopedLocal = this.isLocal && this.aiming &&
-      (game.phase === 'hunt' || (game.phase === 'hide' && this.role === 'seeker'));
+      (game.phase === 'hunt' || game.phase === 'hide');
     this.gunGroup.visible = this.alive && !scopedLocal;
     // hide own body while scoped so it never blocks the lens
     this.body.visible = !scopedLocal;
@@ -843,7 +871,7 @@ function updateEffects(now: number, dt: number) {
 
 // ============================== Game state ==============================
 type Phase = 'menu' | 'lobby' | 'hide' | 'hunt' | 'end';
-const HIDE_TIME = 30;
+const HIDE_TIME = 35; // bigger arena: hiders need longer to reach far spots
 const TOTAL_ACTORS = 6;
 const SEEKERS = 2;
 
@@ -944,6 +972,7 @@ function startRound() {
     }
   }
   game.phase = 'hide';
+  game.nightT = 0; // round ALWAYS starts in bright daytime
   // Role spinner runs first; the hide clock includes it, so nobody loses
   // hiding time while their role is being revealed.
   game.phaseEndsAt = nowS() + SPIN_SECS + HIDE_TIME;
@@ -958,7 +987,7 @@ function startRound() {
   showRoleSpinner(me?.role ?? 'hider', () => {
     showGameUI();
     sfx.hideStart();
-    centerMsg(me?.role === 'seeker' ? 'TARGET RANGE: shoot targets for bonus coins.' : 'RUN AND HIDE. 30 seconds.', 4200);
+    centerMsg(me?.role === 'seeker' ? 'TARGET RANGE: shoot targets for bonus coins.' : 'RUN AND HIDE. 35 seconds.', 4200);
   });
 }
 
@@ -1364,15 +1393,17 @@ function simulate(dt: number) {
     const left = game.phaseEndsAt - now;
     game.nightT = THREE.MathUtils.clamp(1 - left / 6, 0, 1) * 0.85;
   } else if (game.phase === 'hunt') {
+    // Time-based (not per-frame) so low FPS can't delay nightfall:
+    // sunset finish 0.85 -> full night over first 4s, sunrise last 6s.
     const left = game.phaseEndsAt - now;
-    game.nightT = left < 6 ? 0.85 * (left / 6) + 0.15 * (left / 6) : Math.min(1, game.nightT + dt / 3);
-    if (left >= 6) game.nightT = Math.min(1, game.nightT + dt / 2.5);
+    const elapsed = modeById(game.mode).huntTime - left;
+    game.nightT = left < 6 ? left / 6 : Math.min(1, 0.85 + Math.max(0, elapsed) / 4 * 0.15);
   } else if (game.phase === 'end') {
     game.nightT = Math.max(0, game.nightT - dt / 4);
   }
 
   for (const a of game.actors) {
-    if (!a.alive) { a.moving = false; continue; }
+    if (!a.alive) { a.moving = false; a.sprinting = false; a.aiming = false; continue; }
     if (a.role === 'hider' && game.phase === 'hunt') a.survivedSecs += dt;
     // regen
     const maxHp = maxHpForMode(game.mode);
@@ -1398,7 +1429,7 @@ function stepActor(a: Actor, dt: number, now: number) {
   const inp = a.input;
   a.yaw = inp.yaw;
   a.pitch = THREE.MathUtils.clamp(inp.pitch, -1.25, 1.25);
-  a.aiming = inp.aim && (game.phase === 'hunt' || (game.phase === 'hide' && a.role === 'seeker'));
+  a.aiming = inp.aim && (game.phase === 'hunt' || game.phase === 'hide');
   a.crouching = inp.crouch;
   const caged = game.phase === 'hide' && a.role === 'seeker';
   let speed = a.crouching ? 2.1 : inp.sprint && !a.aiming ? 7.4 : 4.9;
@@ -1413,7 +1444,14 @@ function stepActor(a: Actor, dt: number, now: number) {
   a.sprinting = a.moving && inp.sprint && !a.aiming && !a.crouching;
   if (a.moving) {
     wish.normalize().multiplyScalar(speed * mag * dt);
-    a.pos.add(wish);
+    // Sub-step + collide each step: a sprint frame moves ~0.37m, enough
+    // to tunnel through thin fences/barriers in one push-out.
+    const steps = Math.max(1, Math.ceil(wish.length() / 0.16));
+    const stepVec = wish.clone().divideScalar(steps);
+    for (let i = 0; i < steps; i++) {
+      a.pos.add(stepVec);
+      collideCircle(world, a.pos, 0.42, a.pos.y);
+    }
   }
   // jump / gravity (height-aware: rooftops, ramps, Moon Base gravity)
   const groundY = groundHeightAt(world, a.pos.x, a.pos.z);
@@ -1879,7 +1917,7 @@ function requestLocalFire(): boolean {
   me.yaw = look.yaw;
   me.pitch = THREE.MathUtils.clamp(look.pitch, -1.25, 1.25);
   me.crouching = crouchToggle || keys.has('ControlLeft');
-  me.aiming = aiming && (game.phase === 'hunt' || (game.phase === 'hide' && me.role === 'seeker'));
+  me.aiming = aiming && (game.phase === 'hunt' || game.phase === 'hide');
   if (game.phase === 'hide' && me.role !== 'seeker') {
     centerMsg('Guns unlock at night. Keep hiding.', 1400);
     return false;
@@ -1939,10 +1977,10 @@ function updateCamera(dt: number) {
   }
   // Landscape FOV: wider screens get a slightly wider view.
   const baseFov = innerWidth / innerHeight > 1.6 ? 68 : 62;
-  const targetFov = aiming && me.alive ? baseFov / me.gun.zoom : baseFov;
+  const targetFov = aiming && me.alive && (game.phase === 'hunt' || game.phase === 'hide') ? baseFov / me.gun.zoom : baseFov;
   camFov += (targetFov - camFov) * Math.min(1, dt * 12);
   if (Math.abs(camera.fov - camFov) > 0.05) { camera.fov = camFov; camera.updateProjectionMatrix(); }
-  const scoped = aiming && me.alive && (game.phase === 'hunt' || (game.phase === 'hide' && me.role === 'seeker'));
+  const scoped = aiming && me.alive && (game.phase === 'hunt' || game.phase === 'hide');
   setScoped(scoped);
   $('crosshair').style.opacity = scoped ? '0' : '1';
 
@@ -1959,7 +1997,7 @@ function updateCamera(dt: number) {
     camera.position.set(pos.x, pos.y, pos.z);
     camera.lookAt(target.x, target.y, target.z);
   } else if (aiming && me.alive) {
-    // Aiming without the scope overlay (hider during hide): over the
+    // Aiming without the scope overlay (end phase): over the
     // shoulder, but converged on the exact impact point so the
     // crosshair still tells the truth.
     const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
@@ -1994,7 +2032,7 @@ laserDot.scale.setScalar(0.35);
 laserDot.visible = false;
 scene.add(laserDot);
 function updateLaser(me: Actor, head: THREE.Vector3, dir: THREE.Vector3) {
-  const show = aiming && me.alive && me.gun.laser && (game.phase === 'hunt' || (game.phase === 'hide' && me.role === 'seeker'));
+  const show = aiming && me.alive && me.gun.laser && (game.phase === 'hunt' || game.phase === 'hide');
   laserLine.visible = show;
   laserDot.visible = show;
   if (!show) return;
@@ -2983,6 +3021,7 @@ function wireNet() {
       resetRangeDrop();
       buildGuestRoster(msg.roster);
       game.phase = 'hide';
+      game.nightT = 0; // bright daytime start, same as host
       game.phaseEndsAt = nowS() + msg.phaseEndsIn;
       game.winner = '';
       sunsetWarned = false;
@@ -2990,7 +3029,7 @@ function wireNet() {
       hideAllScreens();
       showRoleSpinner(me?.role ?? 'hider', () => {
         showGameUI();
-        centerMsg(me?.role === 'seeker' ? 'TARGET RANGE: shoot targets for bonus coins.' : 'RUN AND HIDE. 30 seconds.', 4200);
+        centerMsg(me?.role === 'seeker' ? 'TARGET RANGE: shoot targets for bonus coins.' : 'RUN AND HIDE. 35 seconds.', 4200);
       });
     } else if (msg.t === 'state') {
       if (msg.phase === 'hunt' && game.phase !== 'hunt') beginRangeDrop();
@@ -3173,7 +3212,7 @@ function loop() {
     updateHUD();
   } else {
     // menu backdrop: slow day-night shimmer
-    game.nightT = 0.12 + 0.1 * Math.sin(now * 0.11);
+    game.nightT = 0.04 + 0.03 * Math.sin(now * 0.11); // menu backdrop stays bright day
   }
   world.setNight(game.nightT);
   world.update(now, dt);

@@ -17,21 +17,21 @@ export const MODES: ModeDef[] = [
     name: 'Night Hunt',
     tagline: 'The classic',
     desc: 'Hide by day, hunt by night. Hiders have snipers too — survive till sunrise or take everyone out.',
-    huntTime: 180,
+    huntTime: 210,
   },
   {
     id: 'oneshot',
     name: 'One Shot',
     tagline: 'One bullet ends it',
     desc: 'Everyone has 1 HP. A single hit eliminates. Every shot counts, so make yours first.',
-    huntTime: 180,
+    huntTime: 210,
   },
   {
     id: 'infected',
     name: 'Infected Night',
     tagline: 'The seekers multiply',
     desc: 'A hider shot by a seeker becomes a seeker. The last hider standing at sunrise wins.',
-    huntTime: 180,
+    huntTime: 210,
   },
 ];
 

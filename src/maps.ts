@@ -86,7 +86,7 @@ export const MAPS: MapDef[] = [
     patchCols: [0x6e7090, 0x7d7f9c, 0x5d5f7d, 0x84869e],
     walkCols: [0xa8aac0, 0x9698b2, 0xb2b4c8, 0x8d8fa8],
     buildingTints: [0xd8dcf0, 0xb8c4e8, 0xe8dcff, 0xc9f2e8, 0xf0e8ff, 0xd6ecff, 0xe8e8f5],
-    hedge: 0x4a4d6e, skyDay: 0x3a3f7a, skyTop: 0x0d1445,
+    hedge: 0x4a4d6e, skyDay: 0xc3cdf5, skyTop: 0x5568b8,
     treeScale: 0.7, extraTrees: 0, houseRatio: 0.25, towerScale: 0.9, gravity: 0.42, treeTint: 0x9a7ee0,
   },
 ];
