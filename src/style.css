@@ -44,14 +44,16 @@ img{user-select:none;-webkit-user-drag:none}
 .screenBtnRow{display:grid;grid-template-columns:1fr 1fr;gap:14px;flex:0 0 clamp(50px,calc(var(--u)*14),68px)}
 
 /* ================= Home (exact art + invisible hit buttons) ================= */
-/* The painted art is 1206x679 (1.776:1). The stage keeps that exact
-   aspect at every landscape size, so %-positioned hit buttons stay
-   glued to the painted buttons with zero stretching. Wider phones
-   get a blurred fill of the same art behind the stage. */
+/* Full screen edge-to-edge at every landscape size (Dawud 2026-12-12:
+   no blurred bars, no letterbox). The painted art is 1206x679 (1.776:1)
+   and phones are wider (~2.16:1); a cover crop would cut the logo and
+   the bottom button row, so the stage fills the whole viewport and the
+   art fills the stage. %-positioned hit buttons scale with the stage,
+   so they stay glued to the painted buttons at every size, and every
+   painted button keeps its in-art margin inside the screen borders. */
 #menu{padding:0;background:#0a1e52}
-#homeBg{position:absolute;inset:-6%;width:112%;height:112%;object-fit:cover;filter:blur(26px) brightness(.72) saturate(1.15);pointer-events:none}
-.homeStage{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-  width:min(100vw,calc(100svh * 1.77614));aspect-ratio:1206/679;max-height:100svh}
+#homeBg{display:none}
+.homeStage{position:absolute;inset:0;width:100vw;height:100svh}
 #heroArt{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block;pointer-events:none}
 .hitBtn{position:absolute;background:transparent;border:0;padding:0;margin:0;cursor:pointer;border-radius:18px;-webkit-tap-highlight-color:transparent}
 .hitBtn:active{background:rgba(255,255,255,.20);box-shadow:inset 0 0 0 3px rgba(255,255,255,.55)}
@@ -62,8 +64,8 @@ img{user-select:none;-webkit-user-drag:none}
 .hitCustomize{left:25.6%;top:83.8%;width:24.2%;height:13.4%}
 .hitHow{left:50.4%;top:83.8%;width:24.6%;height:13.4%}
 .hitSettings{left:75.6%;top:83.8%;width:22.6%;height:13.4%}
-.homeStage .coinPill{position:absolute;top:2.2%;right:1.6%;height:9.5%;min-height:34px;min-width:0;padding:0 3.2%;font-size:clamp(15px,4.6svh,23px);z-index:3}
-#menuRecord{position:absolute;left:2%;top:2.6%;font-size:clamp(11px,3.2svh,15px);font-weight:900;color:#fff;letter-spacing:.4px;text-shadow:0 2px 6px rgba(0,0,0,.85),0 0 14px rgba(0,20,80,.9);white-space:nowrap;z-index:3}
+.homeStage .coinPill{position:absolute;top:max(2.2%,env(safe-area-inset-top));right:max(1.6%,env(safe-area-inset-right));height:9.5%;min-height:34px;min-width:0;padding:0 3.2%;font-size:clamp(15px,4.6svh,23px);z-index:3}
+#menuRecord{position:absolute;left:max(2%,env(safe-area-inset-left));top:max(2.6%,env(safe-area-inset-top));font-size:clamp(11px,3.2svh,15px);font-weight:900;color:#fff;letter-spacing:.4px;text-shadow:0 2px 6px rgba(0,0,0,.85),0 0 14px rgba(0,20,80,.9);white-space:nowrap;z-index:3}
 .homeStage #joinRow{position:absolute;left:24.8%;top:55.5%;width:50.3%;height:12%;display:flex;gap:10px;background:rgba(8,12,40,.94);border:2.5px solid rgba(255,194,31,.85);border-radius:20px;padding:7px;z-index:4;box-shadow:0 14px 34px rgba(0,0,0,.55)}
 .homeStage #joinRow input{flex:1;min-width:0;border-radius:14px;border:3px solid rgba(255,194,31,.8);background:rgba(8,12,40,.8);color:#fff;font-size:22px;font-weight:900;text-align:center;text-transform:uppercase;letter-spacing:6px}
 .homeStage #joinRow input::placeholder{color:#7186b8}
