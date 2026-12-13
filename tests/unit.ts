@@ -400,6 +400,12 @@ ok('drop amount monotonic', rangeDropAmount(0.25) < rangeDropAmount(0.5) && rang
   const hw2: any = { ...bw, hideSpots: [new THREE.Vector3(-45, 0, -43), new THREE.Vector3(0, 0, 10)] };
   const underScore = scoreHideSpot(hw2, hw2.hideSpots[0]);
   ok('under-bed spot not penalized as inside', underScore.total > -50);
+  // threat LOS: same spot scores far worse when the seeker can see it
+  const openSpot = new THREE.Vector3(0, 0, 10);
+  const seenScore = scoreHideSpot(hw2, openSpot, { threat: new THREE.Vector3(0, 0, 30) });
+  const unseenScore = scoreHideSpot(hw2, new THREE.Vector3(-45, 0, -43), { threat: new THREE.Vector3(0, 0, 30) });
+  ok('threat-visible spot penalized', seenScore.distance < 15);
+  ok('concealed spot beats visible spot vs threat', unseenScore.total > seenScore.total);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
