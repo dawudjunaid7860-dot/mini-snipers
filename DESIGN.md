@@ -2,9 +2,9 @@
 
 ## Core loop
 Hide by day, hunt by night. 4 hiders vs 2 seekers in a bright Kenney city.
-Hiders get 30 seconds of sunshine to hide while seekers wait in a cage.
-Night falls, streetlights and seeker flashlights turn on, and the hunt runs
-3 minutes. Hiders have snipers too and can fight back. Hiders alive at
+Hiders get 45 seconds of sunshine to hide while seekers shoot at the
+target range. Night falls, streetlights and seeker flashlights turn on,
+and the hunt runs 4 minutes. Hiders have snipers too and can fight back. Hiders alive at
 sunrise win; seekers win by eliminating (or infecting) everyone.
 
 Coins are earned win or lose (100 win / 40 loss, +25 per elimination or
@@ -13,6 +13,11 @@ with better damage, reload, zoom, laser sights and skins. Save data
 (coins, owned/equipped gun, wins/games) lives in localStorage.
 
 ## Modes (src/modes.ts)
+**For now (2026-12-12, Dawud's order): Night Hunt only, one city map.**
+One Shot / Infected Night and the other maps are parked dormant, not
+deleted. Seekers get a random mystery one-use ability per round.
+Weather (clear/fog/rain) rolls per round. Death = kill cam, then
+spectate. No crouch, no jump.
 - **Night Hunt** — classic rules, 100 HP, health regen after 6s.
 - **One Shot** — everyone has 1 HP; any hit eliminates. No regen.
 - **Infected Night** — a seeker's hit converts the hider into a seeker

@@ -74,11 +74,9 @@
     <svg viewBox="0 0 24 24" class="ticon"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 4v12M4 10h12M15 15l6 6" stroke="currentColor" stroke-width="2"/></svg>
     <span>AIM</span>
   </button>
-  <button id="btnJump" class="tbtn small" aria-label="Jump">
-    <svg viewBox="0 0 24 24" class="ticon"><path d="M4 15l8-8 8 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
-  </button>
-  <button id="btnCrouch" class="tbtn small" aria-label="Crouch">
-    <svg viewBox="0 0 24 24" class="ticon"><path d="M4 9l8 8 8-8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+  <button id="btnAbility" class="tbtn hidden" aria-label="Use ability">
+    <svg viewBox="0 0 24 24" class="ticon" aria-hidden="true"><path d="M13 2L4.5 13.5H11L9.5 22 19 10h-6.5z" fill="currentColor" stroke="rgba(60,30,0,.55)" stroke-width="1.2" stroke-linejoin="round"/></svg>
+    <span>ABILITY</span>
   </button>
 </div>
 
@@ -99,8 +97,14 @@
       </button>
       <div class="modePanel">
         <div class="modePanelTitle"><span class="rule"></span>GAME MODE<span class="rule"></span></div>
-        <div id="modeRow" role="radiogroup" aria-label="Game mode"></div>
-        <p id="modeDesc"></p>
+        <div id="modeRow" role="radiogroup" aria-label="Game mode">
+          <button class="modeCard nighthunt sel" role="radio" aria-checked="true">
+            <svg viewBox="0 0 24 24" class="modeIcon" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" fill="currentColor"/><path d="M17.5 3.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" fill="currentColor"/></svg>
+            <b>Night Hunt</b>
+            <small>Hide by day. Hunt by night.</small>
+          </button>
+        </div>
+        <p id="modeDesc">Hide by day. Hunt by night.</p>
       </div>
       <div class="roomRow" id="roomRow">
         <button id="btnHost" class="roomBtn create">
@@ -206,15 +210,11 @@
           </button>
         </div>
         <p id="lobbyHint">Share the code with your friends.</p>
-        <button id="lobbyModeBtn" class="selRow">
+        <div id="lobbyModeBtn" class="selRow static">
           <span class="selLabel">MODE</span>
           <span id="lobbyModeVal" class="selVal">Night Hunt</span>
-          <svg viewBox="0 0 24 24" class="selChev" aria-hidden="true"><path d="M5 9l7 7 7-7" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-        <div class="selRow static" aria-label="Map is random every round">
-          <span class="selLabel">MAP</span>
-          <span class="selVal">Random</span>
         </div>
+        <p class="lobbyNote">One city map. Hide by day, hunt by night.<br/>Seekers get a mystery one-use ability.</p>
       </div>
       <div class="lobbyRight glassPanel">
         <div id="lobbySlots" class="slotGrid"></div>
@@ -368,13 +368,14 @@
   <div class="card howCard">
     <h2>How to Play</h2>
     <div class="howText">
-      <p><b>1. Pick a game mode, then press PLAY.</b> The map is random every round — Sunny City, Forest Town, Desert Town, Snow Village, Beach Town or Moon Base — and a spinner decides if you are a <b class="hiderWord">HIDER</b> or a <b class="seekerWord">SEEKER</b>.</p>
+      <p><b>Night Hunt:</b> press PLAY and a spinner decides if you are a <b class="hiderWord">HIDER</b> or a <b class="seekerWord">SEEKER</b>. Every round is on the same city map.</p>
       <p><b>Daytime:</b> hiders get 30 seconds to run and hide. Seekers wait at the <b>target range</b> — shoot the moving targets for bonus coins and streaks.</p>
-      <p><b>Rooftops:</b> run up the yellow-railed ramps onto garage roofs to hide and snipe from above. On Moon Base, gravity is floaty — jump high.</p>
+      <p><b>Rooftops:</b> run up the yellow-railed ramps onto garage roofs to hide and snipe from above.</p>
       <p><b>Night:</b> streetlights turn on and seekers hunt with snipers — but hiders have snipers too and can fight back. Standing in light makes you easier to spot; watch for scope glint when someone aims at you.</p>
-      <p>Hiders alive at sunrise win. Seekers win by taking out (or infecting) every hider.</p>
+      <p><b>Seeker ability:</b> every seeker gets one mystery ability for the round. When the <b>ABILITY</b> button appears, tap it to use it — you only get it once, so pick your moment.</p>
+      <p>Hiders alive at sunrise win. Seekers win by taking out every hider.</p>
       <p>Earn coins win or lose and spend them in the Gun Shop and Customize (skins, outfits, gear, emotes). Play solo vs AI, or create a room and share the code with friends.</p>
-      <p class="howControls">Phone: joystick + drag to look + AIM / FIRE buttons.<br/>Computer: WASD move, mouse look, right-click aim, click shoot, Shift sprint, C crouch, Space jump.</p>
+      <p class="howControls">Phone: joystick + drag to look + AIM / FIRE buttons, ABILITY when it appears.<br/>Computer: WASD move, mouse look, right-click aim, click shoot, Shift sprint.</p>
       <p class="howCredits">Models: Kenney.nl (CC0) • Menu art: AI generated</p>
     </div>
     <button id="btnCloseHow" class="chunkBtn green howBtn">GOT IT</button>

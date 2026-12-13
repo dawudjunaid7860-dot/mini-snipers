@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-12 — One mode, one bigger city, abilities, weather, kill cam, spectate, graphics
+- For now ONE mode (classic Night Hunt) and ONE map (bigger/better city,
+  216x216m, landmarks, 8 ramp rooftops, 158 hide spots) at Dawud's
+  order. One Shot / Infected Night and the other 5 maps are parked
+  dormant in code, not deleted. Hide 45s, hunt 240s.
+- Seekers spawn with a random mystery one-use ability (Reveal Pulse,
+  Speed Burst, Thermal Scope, Flashlight Flood, Decoy Shot, Sonar
+  Steps); not told which until they fire it. AI seekers too; host
+  validates one-use in multiplayer. Hiders get nothing.
+- Weather rounds: clear/fog/rain rolled per round, announced at hunt
+  start, synced; fog/rain shorten view, bot vision and glint range.
+- Kill cam on death (slow-mo shot line, killer + gun, tap to skip),
+  then spectate living players with side arrows.
+- Crouch and jump removed entirely. Bigger AIM/FIRE thumb buttons.
+- Landscape-first-load UI fixed (svh sizing, viewport init before
+  first paint). Smarter hiders (standing cover, freeze/relocate) and
+  seekers (systematic sweep, investigate shots/glints, fair aim).
+  Bots steer around walls, walk cycle synced to speed.
+- Graphics headline pass: canvas textures, facade overlays with real
+  2.15m doors, road paint, gradient sky/sun/moon/stars, lamp glow,
+  wet ground in rain, ACES grading + vignette, tiered quality.
+  Realistic scale audit vs 1.72m characters. More/better sounds
+  incl. per-ability, thunder, rain, heartbeat.
+
 ## 2026-12-12 — Death pose, hide scope, collisions, bright day start, bigger maps
 - Dead characters fall once and lay still where they fell (die clip no
   longer loops; body frozen at death spot/facing, settles to ground).
