@@ -1,9 +1,11 @@
-// Map variants: pure definitions (unit-testable). world.ts turns each
-// definition into a real arena — palette, prop density and building mix
-// change, while hide spots / patrol / lights / spawns stay valid.
-// Dawud's order (2026-12-12): no map picking — every round rolls a random
-// map from the pool. All 6 maps are built and in the pool (2026-12-12
-// big upgrade: Snow Village, Beach Town, Moon Base with low gravity).
+// Map definitions (pure data, unit-testable). world.ts turns a definition
+// into a real arena.
+//
+// ONE MAP (Dawud's order): the game is Night Hunt in ONE bigger city.
+// CITY_MAP is the map; currentMap() / randomMapId() always return it.
+// The other definitions stay below as dormant data (locked: true) so old
+// ids in saved games / net messages fall back to the city instead of
+// breaking — nothing in the game should offer them as choices.
 
 export type MapId = 'city' | 'forest' | 'desert' | 'snow' | 'beach' | 'space';
 
@@ -11,7 +13,7 @@ export interface MapDef {
   id: MapId;
   name: string;
   desc: string;
-  locked: boolean;          // true = "coming soon" card, not selectable
+  locked: boolean;          // true = dormant / not playable
   border: string;           // card border color (from Dawud's design)
   ground: number;
   patchCols: number[];
@@ -28,19 +30,33 @@ export interface MapDef {
   treeTint: number;         // tree material tint (snowy / palm / alien)
 }
 
-export const MAPS: MapDef[] = [
+/** Half-size of the city play area in metres (arena is 216 x 216 m). */
+export const CITY_BOUNDS = 108;
+
+/**
+ * Recommended round timers for the bigger city (logic side owns the
+ * actual clocks): hiders sprint at ~7.4 m/s, so 45 s gets them anywhere
+ * in the 216 m arena; 240 s of hunt keeps a full sweep of the grid,
+ * alleys and rooftops tense without dragging.
+ */
+export const CITY_TIMERS = { hideSeconds: 45, huntSeconds: 240 } as const;
+
+export const CITY_MAP: MapDef = {
+  id: 'city', name: 'Sunny City', locked: false, border: '#5ee81e',
+  desc: 'One big city: avenues, alleys, a park, a market, a clock tower and rooftops to hide on.',
+  ground: 0x46a85c,
+  patchCols: [0x57bd6b, 0x6fce7d, 0x3d9e57, 0x63c774],
+  walkCols: [0xd9dee6, 0xd2d9e2, 0xe0e5ec, 0xd6dce4],
+  buildingTints: [0xf5ead9, 0xe8dcc8, 0xd9e6f2, 0xf2d9d9, 0xddefdd, 0xf7ecc8, 0xe2ddf0],
+  hedge: 0x1e7a46, skyDay: 0xcfeaff, skyTop: 0x2a7fff,
+  treeScale: 1, extraTrees: 0, houseRatio: 0, towerScale: 1, gravity: 1, treeTint: 0xffffff,
+};
+
+// Dormant map definitions — kept for data compatibility only. All locked,
+// so mapById() falls back to the city for any of these ids.
+const DORMANT_MAPS: MapDef[] = [
   {
-    id: 'city', name: 'Sunny City', locked: false, border: '#5ee81e',
-    desc: 'The classic bright city block. Tall towers, alleys and streetlights everywhere.',
-    ground: 0x35b84a,
-    patchCols: [0x4cc85e, 0x63e06e, 0x2fae4e, 0x57d977],
-    walkCols: [0xd8e2f0, 0xd2dce9, 0xdce6f2, 0xd5dfec],
-    buildingTints: [0xffffff, 0xffe3c2, 0xd6ecff, 0xffd9e8, 0xd9ffd9, 0xfff3b0, 0xe4dcff],
-    hedge: 0x1da653, skyDay: 0xbfe9ff, skyTop: 0x1f8fff,
-    treeScale: 1, extraTrees: 0, houseRatio: 0, towerScale: 1, gravity: 1, treeTint: 0xffffff,
-  },
-  {
-    id: 'forest', name: 'Forest Town', locked: false, border: '#2b9fff',
+    id: 'forest', name: 'Forest Town', locked: true, border: '#2b9fff',
     desc: 'A cozy town swallowed by the forest. Trees everywhere — dark corners are your friend.',
     ground: 0x1f8a3d,
     patchCols: [0x2fae4e, 0x7ee08a, 0x1f7a34, 0xa6f750],
@@ -50,7 +66,7 @@ export const MAPS: MapDef[] = [
     treeScale: 1.35, extraTrees: 26, houseRatio: 0.65, towerScale: 0.8, gravity: 1, treeTint: 0xd8ffd8,
   },
   {
-    id: 'desert', name: 'Desert Town', locked: false, border: '#ff9a1f',
+    id: 'desert', name: 'Desert Town', locked: true, border: '#ff9a1f',
     desc: 'Hot sand, warm walls, long sight lines. Streetlights glow extra bright out here.',
     ground: 0xe8c47a,
     patchCols: [0xf2d492, 0xe0aa54, 0xf6e3ae, 0xd9963f],
@@ -60,7 +76,7 @@ export const MAPS: MapDef[] = [
     treeScale: 0.62, extraTrees: 0, houseRatio: 0.35, towerScale: 0.9, gravity: 1, treeTint: 0xffe0b0,
   },
   {
-    id: 'snow', name: 'Snow Village', locked: false, border: '#b06bff',
+    id: 'snow', name: 'Snow Village', locked: true, border: '#b06bff',
     desc: 'A frosty village under pale winter skies. Snowy trees, icy streets, cozy cabins.',
     ground: 0xeef4fb,
     patchCols: [0xdcecfb, 0xc9e2f7, 0xe6f2ff, 0xbcd9f5],
@@ -70,7 +86,7 @@ export const MAPS: MapDef[] = [
     treeScale: 1.1, extraTrees: 14, houseRatio: 0.8, towerScale: 0.75, gravity: 1, treeTint: 0xeaf6ff,
   },
   {
-    id: 'beach', name: 'Beach Town', locked: false, border: '#ff5964',
+    id: 'beach', name: 'Beach Town', locked: true, border: '#ff5964',
     desc: 'Sand, sea breeze and bright beach houses. Watch the open shoreline sight lines.',
     ground: 0xf2dc9e,
     patchCols: [0xf6e3ae, 0xeed9a8, 0xf2dc9e, 0xe8d096],
@@ -80,7 +96,7 @@ export const MAPS: MapDef[] = [
     treeScale: 0.9, extraTrees: 10, houseRatio: 0.55, towerScale: 0.8, gravity: 1, treeTint: 0xb8ffd8,
   },
   {
-    id: 'space', name: 'Moon Base', locked: false, border: '#22d3ee',
+    id: 'space', name: 'Moon Base', locked: true, border: '#22d3ee',
     desc: 'Low gravity hide and seek on the moon. Floaty jumps, glowing crystals, Earth in the sky.',
     ground: 0x8d8fa8,
     patchCols: [0x6e7090, 0x7d7f9c, 0x5d5f7d, 0x84869e],
@@ -91,18 +107,29 @@ export const MAPS: MapDef[] = [
   },
 ];
 
+/** All definitions, city first. Only the city is unlocked/playable. */
+export const MAPS: MapDef[] = [CITY_MAP, ...DORMANT_MAPS];
+
+/** The one map the game is played on. */
+export function currentMap(): MapDef {
+  return CITY_MAP;
+}
+
+/** Any id (old saves, net messages, dormant maps) resolves to the city. */
 export function mapById(id: string): MapDef {
-  const m = MAPS.find(x => x.id === id);
-  return m && !m.locked ? m : MAPS[0];
+  void id;
+  return CITY_MAP;
 }
 
 export function unlockedMaps(): MapDef[] {
-  return MAPS.filter(m => !m.locked);
+  return [CITY_MAP];
 }
 
-/** Random playable map for a round. rng injectable for unit tests. */
+/**
+ * Kept for call-site compatibility: there is no map roll any more,
+ * every round is the city. rng is accepted and ignored.
+ */
 export function randomMapId(rng: () => number = Math.random): MapId {
-  const pool = unlockedMaps();
-  const i = Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)));
-  return pool[i].id;
+  void rng;
+  return CITY_MAP.id;
 }

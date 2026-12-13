@@ -52,7 +52,7 @@ export function graphicsPreset(level: GraphicsLevel): GraphicsPreset {
   switch (level) {
     case 'low': return { pixelRatioCap: 1, shadows: false, shadowMapSize: 512 };
     case 'medium': return { pixelRatioCap: 1.5, shadows: true, shadowMapSize: 1024 };
-    case 'high': return { pixelRatioCap: 1.85, shadows: true, shadowMapSize: 2048 };
+    case 'high': return { pixelRatioCap: 2, shadows: true, shadowMapSize: 2048 };
   }
 }
 

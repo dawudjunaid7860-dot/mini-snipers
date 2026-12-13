@@ -21,9 +21,12 @@ import {
   Settings, DEFAULT_SETTINGS, loadSettings, storeSettings,
   graphicsPreset,
 } from './settings';
-import { mapById, randomMapId } from './maps';
+// One bigger city map only (world/maps agents own maps.ts; the game
+// never rolls or picks a map any more).
 import { Net, NetMsg } from './net';
-import { MODES, GameMode, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from './modes';
+import { GameMode, ACTIVE_MODE, PLAYABLE_MODES, forceMode, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from './modes';
+import { AbilityId, abilityById, isAbilityId, assignAbilities, canUseAbility, useAbility, abilityActive, speedMultiplier, showsMarkers, shouldAiUseAbility, AbilityState } from './abilities';
+import { Weather, rollWeather, weatherById, rainCount } from './weather';
 
 // ============================== DOM ==============================
 const $ = (id: string) => document.getElementById(id)!;
@@ -178,9 +181,8 @@ const sfx = {
   },
   scopeIn: () => noiseBurst(0.22, 0.13, 500, { type: 'bandpass', q: 1.6, sweepTo: 3400 }),
   scopeOut: () => noiseBurst(0.2, 0.11, 3200, { type: 'bandpass', q: 1.6, sweepTo: 500 }),
-  jump: () => noiseBurst(0.12, 0.07, 700, { sweepTo: 1400 }),
   land: () => { noiseBurst(0.13, 0.2, 420); beep(95, 0.12, 'sine', 0.18, { slide: -35 }); },
-  footstep: (vol = 0.07, pan = 0) => noiseBurst(0.07, vol, 900 + Math.random() * 500, { type: 'bandpass', q: 1.1, pan }),
+  footstep: (vol = 0.07, pan = 0) => { noiseBurst(0.06, vol, 700 + Math.random() * 600, { type: 'bandpass', q: 1.1, pan }); noiseBurst(0.045, vol * 0.55, 260 + Math.random() * 120, { pan, delay: 0.012 }); },
   rangeHit: (points: number, streak: number) => {
     const base = points >= 8 ? 1760 : points >= 5 ? 1320 : 990;
     beep(base, 0.12, 'sine', 0.2);
@@ -201,6 +203,24 @@ const sfx = {
   lose: () => [392, 330, 262, 196].forEach((f, i) => beep(f, 0.38, 'triangle', 0.22, { delay: i * 0.19, verb: 0.4 })),
   payout: (n: number) => { for (let i = 0; i < Math.min(14, 4 + n); i++) beep(1180 + i * 70, 0.07, 'sine', 0.11, { delay: i * 0.07 }); },
   infect: () => { beep(300, 0.35, 'sawtooth', 0.2, { slide: 500, verb: 0.5 }); beep(150, 0.32, 'sawtooth', 0.16, { delay: 0.16, slide: -60, verb: 0.5 }); },
+  // Mystery ability fired: a rising "power" sweep, then a signature
+  // sound per ability so you hear WHICH one you rolled.
+  ability: (id: AbilityId) => {
+    beep(440, 0.28, 'sawtooth', 0.1, { slide: 660, verb: 0.5 });
+    if (id === 'reveal') { [880, 1174, 1568].forEach((f, i) => beep(f, 0.22, 'sine', 0.2, { delay: 0.1 + i * 0.11, verb: 0.8 })); noiseBurst(0.5, 0.08, 2400, { type: 'bandpass', q: 3, sweepTo: 5200, delay: 0.08 }); }
+    else if (id === 'speed') { noiseBurst(0.7, 0.16, 500, { type: 'bandpass', q: 1.4, sweepTo: 3800 }); beep(523, 0.3, 'square', 0.12, { slide: 523, delay: 0.12 }); }
+    else if (id === 'thermal') { beep(1568, 0.16, 'sine', 0.16, { delay: 0.1 }); beep(2093, 0.3, 'sine', 0.15, { delay: 0.24, verb: 0.6 }); noiseBurst(0.4, 0.06, 4200, { type: 'highpass', delay: 0.1 }); }
+    else if (id === 'flood') { noiseBurst(0.18, 0.2, 1800, { type: 'bandpass', q: 2 }); beep(98, 0.5, 'sine', 0.22, { slide: 60, delay: 0.05, verb: 0.4 }); beep(1318, 0.2, 'triangle', 0.14, { delay: 0.16 }); }
+    else if (id === 'decoy') { beep(740, 0.14, 'square', 0.13, { slide: -300, delay: 0.1 }); beep(740, 0.14, 'square', 0.1, { slide: -300, delay: 0.3 }); }
+    else { [0, 0.35, 0.7].forEach(d => { beep(1046, 0.3, 'sine', 0.17, { delay: 0.1 + d, verb: 0.9 }); }); }
+  },
+  abilityDenied: () => { beep(262, 0.12, 'square', 0.12); beep(196, 0.16, 'square', 0.12, { delay: 0.1 }); },
+  sonarPing: (pan = 0) => beep(1318, 0.22, 'sine', 0.07, { pan, verb: 0.8 }),
+  thunder: () => { noiseBurst(1.6, 0.22, 240, { sweepTo: 70, verb: 1 }); beep(58, 1.2, 'sine', 0.2, { slide: -18, verb: 0.8 }); },
+  killcam: () => { beep(880, 0.5, 'sine', 0.13, { slide: -520, verb: 0.9 }); noiseBurst(0.6, 0.08, 900, { type: 'bandpass', q: 2, sweepTo: 240 }); },
+  spectate: () => { beep(659, 0.1, 'triangle', 0.14); beep(880, 0.14, 'triangle', 0.14, { delay: 0.08 }); },
+  rangeMiss: () => { noiseBurst(0.12, 0.1, 700, { sweepTo: 300 }); beep(330, 0.12, 'triangle', 0.08, { slide: -90 }); },
+  heartbeat: () => { beep(64, 0.16, 'sine', 0.3); beep(58, 0.14, 'sine', 0.22, { delay: 0.18 }); },
 };
 
 // ---- Music: menu loop (chord pad + melody + bass + hats) and a tense
@@ -260,6 +280,7 @@ function startMusic() {
 let ambDayGain: GainNode | null = null;
 let ambNightGain: GainNode | null = null;
 let lampHumGain: GainNode | null = null;
+let rainGain: GainNode | null = null;
 let ambStarted = false;
 function startAmbience() {
   if (ambStarted || !ensureAudio() || !audioCtx || !sfxGain || !noiseBuf) return;
@@ -274,6 +295,7 @@ function startAmbience() {
   };
   ambDayGain = mkLoop(900, 'lowpass', 0.4);       // soft city air
   ambNightGain = mkLoop(420, 'bandpass', 0.7);    // wind
+  rainGain = mkLoop(1900, 'bandpass', 0.35);      // rain hiss (weather)
   const hum = audioCtx.createOscillator();
   hum.type = 'sawtooth'; hum.frequency.value = 120;
   const humFilter = audioCtx.createBiquadFilter();
@@ -304,6 +326,7 @@ function updateAmbience(nightT: number, lampProximity: number) {
   ambDayGain?.gain.setTargetAtTime(0.028 * (1 - nightT), t, 0.4);
   ambNightGain?.gain.setTargetAtTime(0.05 * nightT, t, 0.4);
   lampHumGain?.gain.setTargetAtTime(0.02 * nightT * lampProximity, t, 0.25);
+  rainGain?.gain.setTargetAtTime(game.weather === 'rain' && game.phase !== 'menu' ? 0.075 : 0, t, 0.6);
   if (nightMusicGain) {
     const hunt = (window as any).__msPhase === 'hunt' ? 1 : 0;
     nightMusicGain.gain.setTargetAtTime(settings.music * 0.55 * nightT * hunt, t, 0.8);
@@ -323,8 +346,6 @@ function vibrate(pattern: number | number[]) {
 
 // ============================== Renderer / scene ==============================
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setSize(innerWidth, innerHeight);
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.85));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 // Color pipeline: sRGB output + ACES filmic tone mapping so the bright
@@ -332,32 +353,65 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 // keeps phone FPS smooth; MSAA antialias handles edges).
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.18;
+renderer.toneMappingExposure = 1.22;
+// Color-grade + vignette overlay: soft darkened corners and a subtle
+// warm-to-cool grade that deepens at night / in fog. Pure CSS layer,
+// no post-processing cost on the GPU (Low tier stays fast).
+const gradeOverlay = document.createElement('div');
+gradeOverlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:6;'
+  + 'background:radial-gradient(ellipse at center,transparent 58%,rgba(6,10,34,.38) 100%),'
+  + 'linear-gradient(180deg,rgba(255,190,90,.05),transparent 35%,rgba(20,40,120,.10));'
+  + 'mix-blend-mode:multiply;opacity:.85';
+document.body.appendChild(gradeOverlay);
 $('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 700);
-addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight;
+const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 700);
+/**
+ * Size everything from the CURRENT viewport — called once at boot
+ * (before first render, so a landscape phone at e.g. 844x390 is
+ * correct on frame one, not after a resize) and on every resize /
+ * orientation change. Also drives the rotate overlay check.
+ */
+function applyViewport() {
+  const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, graphicsPreset(settings.graphics).pixelRatioCap));
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
-});
+  const overlay = document.getElementById('rotateOverlay');
+  if (overlay) {
+    // Portrait touch device = rotate prompt; landscape (844x390) = play.
+    // Inline display only when we must override the CSS media query.
+    const portrait = h > w;
+    overlay.style.display = portrait && isTouch ? 'flex' : '';
+    overlay.classList.toggle('hidden', !(portrait && isTouch));
+  }
+}
+applyViewport();
+addEventListener('resize', applyViewport);
+addEventListener('orientationchange', () => { applyViewport(); setTimeout(applyViewport, 120); });
+window.visualViewport?.addEventListener('resize', applyViewport);
 
 let world: World;
-// No map picking (Dawud, 2026-12-12): every round rolls a random map.
-// The menu backdrop starts on a random one too.
-let currentMap = randomMapId();
-function rebuildWorld(mapId: string) {
-  const def = mapById(mapId);
-  if (world && def.id === currentMap) return;
+// ONE map: the bigger city, every round, menu backdrop included.
+// No random pool, no picking — any map id arriving from net/debug
+// is ignored and the city loads.
+const CITY_MAP = 'city';
+let currentMap = CITY_MAP;
+function rebuildWorld(_mapId?: string) {
+  if (world && currentMap === CITY_MAP) { applyWeather(); return; }
   if (world) world.dispose();
-  currentMap = def.id;
-  world = buildWorld(scene, def.id);
+  currentMap = CITY_MAP;
+  world = buildWorld(scene, CITY_MAP);
   applyGraphics();
   world.setNight(game.nightT);
+  applyWeather();
 }
 function applyGraphics() {
   const p = graphicsPreset(settings.graphics);
+  renderer.shadowMap.type = settings.graphics === 'low' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  renderer.toneMappingExposure = settings.graphics === 'low' ? 1.14 : 1.22;
   renderer.setPixelRatio(Math.min(devicePixelRatio, p.pixelRatioCap));
   renderer.shadowMap.enabled = p.shadows;
   if (world?.sun) {
@@ -370,6 +424,7 @@ function applyGraphics() {
   }
   scene.traverse((o: any) => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
   world?.setQuality(settings.graphics);
+  buildRain(); // rain density follows graphics tier
 }
 function applySettings() {
   if (sfxGain) sfxGain.gain.value = settings.sound;
@@ -382,11 +437,26 @@ function applySettings() {
 
 // ============================== Actors ==============================
 type Role = 'hider' | 'seeker';
+// No jump, no crouch (Dawud's order): movement is walk / sprint /
+// aim-slow only, rooftops are reached by ramps. speedScale lets bots
+// move quietly (slow walk) without a crouch state.
 interface InputState {
   mx: number; mz: number; yaw: number; pitch: number;
-  aim: boolean; fire: boolean; jump: boolean; crouch: boolean; sprint: boolean;
+  aim: boolean; fire: boolean; sprint: boolean; speedScale: number;
 }
-const emptyInput = (): InputState => ({ mx: 0, mz: 0, yaw: 0, pitch: 0, aim: false, fire: false, jump: false, crouch: false, sprint: false });
+const emptyInput = (): InputState => ({ mx: 0, mz: 0, yaw: 0, pitch: 0, aim: false, fire: false, sprint: false, speedScale: 1 });
+/** Sanitize any input (guest net messages included): no jump/crouch
+ *  fields survive, numbers clamped, so old clients can't sneak them in. */
+function cleanInput(raw: any): InputState {
+  const n = (v: any, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : 0));
+  return {
+    mx: n(raw?.mx, -1, 1), mz: n(raw?.mz, -1, 1),
+    yaw: Number.isFinite(raw?.yaw) ? raw.yaw : 0,
+    pitch: n(raw?.pitch, -1.25, 1.25),
+    aim: !!raw?.aim, fire: !!raw?.fire, sprint: !!raw?.sprint,
+    speedScale: Math.min(1, Math.max(0.3, Number.isFinite(raw?.speedScale) ? raw.speedScale : 1)),
+  };
+}
 
 const CHARACTERS = ['character-male-a', 'character-female-a', 'character-male-d', 'character-female-d', 'character-robot', 'character-alien'];
 /** Clean, bright materials for characters/guns (clone so tints don't leak). */
@@ -394,7 +464,8 @@ function brightenMaterials(root: THREE.Object3D) {
   root.traverse((o: any) => {
     if (o.isMesh && o.material) {
       o.material = o.material.clone();
-      if ('roughness' in o.material) o.material.roughness = 0.62;
+      if ('roughness' in o.material) o.material.roughness = 0.52;
+      if ('envMapIntensity' in o.material) o.material.envMapIntensity = 0.7;
       if ('metalness' in o.material) o.material.metalness = 0.0;
       if (o.material.map) {
         o.material.map.colorSpace = THREE.SRGBColorSpace;
@@ -434,8 +505,8 @@ class Actor {
   hp = 100;
   alive = true;
   aiming = false;
-  crouching = false;
   moving = false;
+  speedNow = 0; // actual m/s last step — drives walk-cycle rate (no skating)
   sprinting = false;
   input: InputState = emptyInput();
   nextShotAt = 0;
@@ -445,6 +516,16 @@ class Actor {
   rangeScore = 0;      // target-range bonus coins (seeker, hide phase)
   rangeHits = 0;
   rangeStreak = 0;
+  // mystery ability (seekers only; null for hiders). abilityState is
+  // kept in sync for the pure helpers in src/abilities.ts.
+  ability: AbilityId | null = null;
+  abilityUsed = false;
+  abilityUntil = 0;
+  abilityDelay = 12; // AI: earliest seconds into hunt it may fire
+  sonarPingAt = 0;
+  get abilityState(): AbilityState {
+    return { role: this.role, alive: this.alive, ability: this.ability, used: this.abilityUsed, activeUntil: this.abilityUntil };
+  }
   // visuals
   group = new THREE.Group();
   body: THREE.Group;
@@ -467,6 +548,8 @@ class Actor {
   glint: THREE.Sprite;
   nameSprite: THREE.Sprite;
   flashlight: THREE.SpotLight;
+  marker: THREE.Sprite;
+  visualYaw = 0; // smoothed facing for bots (no snap-turning)
   // net interpolation targets
   netPos = new THREE.Vector3();
   netYaw = 0;
@@ -491,6 +574,16 @@ class Actor {
     hideScore: 0,
     nextRelocateAt: 0,
     quietRelocate: false,
+    sweep: [] as THREE.Vector3[], // seeker: ordered hide-spot sweep queue
+    sweepIdx: 0,
+    scanUntil: 0,                  // pausing to look around a checked spot
+    reactAt: 0,                    // fair-aim reaction delay gate
+    shotsFired: 0,                 // first shot at a target is wilder
+    detour: new THREE.Vector3(),   // wall-avoidance waypoint
+    detourUntil: 0,
+    veerSide: 1,
+    spottedAt: -99,                // hider: last time a seeker had eyes on me
+    freezeUntil: 0,                // hider: stay frozen while watched
     skill: 0.75 + Math.random() * 0.45,
   };
 
@@ -527,7 +620,7 @@ class Actor {
         src.tracks.filter(t => bones.some(b => t.name.startsWith(b + '.'))));
       return this.mixer.clipAction(clip);
     };
-    for (const n of ['idle', 'walk', 'sprint', 'crouch', 'jump', 'fall']) {
+    for (const n of ['idle', 'walk', 'sprint', 'fall']) {
       const a = masked(n, ['root', 'leg-left', 'leg-right']);
       if (a) this.lowerActions.set(n, a);
     }
@@ -570,6 +663,15 @@ class Actor {
     this.glint.scale.setScalar(0.9);
     this.glint.position.set(0.24, 1.14, 0.55);
     this.group.add(this.glint);
+    // ability marker: diamond over a hider, shown only to the seeker
+    // whose reveal/thermal/sonar is active (through walls).
+    this.marker = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glintTexture(), color: 0xff5964, transparent: true, opacity: 0, depthTest: false,
+    }));
+    this.marker.scale.setScalar(0.85);
+    this.marker.position.y = 2.35;
+    this.marker.visible = false;
+    this.group.add(this.marker);
     // seeker flashlight
     this.flashlight = new THREE.SpotLight(0xfff2cc, 0, 34, 0.42, 0.5, 1.2);
     this.flashlight.position.set(0, 1.15, 0);
@@ -612,19 +714,22 @@ class Actor {
   }
 
   eyePos(out = new THREE.Vector3()): THREE.Vector3 {
-    return out.set(this.pos.x, this.pos.y + (this.crouching ? 1.05 : 1.55), this.pos.z);
+    return out.set(this.pos.x, this.pos.y + 1.55, this.pos.z);
   }
   aimDir(out = new THREE.Vector3()): THREE.Vector3 {
     const d = aimDirection(this.yaw, this.pitch);
     return out.set(d.x, d.y, d.z).normalize();
   }
-  height(): number { return this.crouching ? 1.15 : 1.72; }
+  height(): number { return 1.72; }
 
   updateVisual(dt: number, time: number, nightT: number, local: Actor | null) {
     if (this.alive) {
       this.deathYaw = null;
       this.group.position.copy(this.pos);
-      this.group.rotation.y = this.yaw;
+      // Smooth turning for bots/remotes; local player is instant.
+      if (this.isLocal) this.visualYaw = this.yaw;
+      else this.visualYaw = turnToward(this.visualYaw, this.yaw, dt * 7.5);
+      this.group.rotation.y = this.visualYaw;
     } else {
       // Dead: lay still where they fell. Capture spot + facing once;
       // look input / net interpolation must not spin or slide the body.
@@ -632,7 +737,7 @@ class Actor {
         this.deathYaw = this.yaw;
         this.deathPos.copy(this.pos);
         this.moving = false; this.sprinting = false;
-        this.aiming = false; this.crouching = false;
+        this.aiming = false;
         this.velY = 0;
       }
       // Settle to the ground if killed mid-jump, then stop completely.
@@ -647,9 +752,8 @@ class Actor {
     this.gunGroup.visible = this.alive && !scopedLocal;
     // hide own body while scoped so it never blocks the lens
     this.body.visible = !scopedLocal;
-    const crouchDrop = this.crouching ? 0.3 : 0;
     const aimRaise = this.aiming ? 0.15 : 0;
-    this.gunGroup.position.set(0.3, 0.95 + aimRaise - crouchDrop, 0.36);
+    this.gunGroup.position.set(0.3, 0.95 + aimRaise, 0.36);
     // Enemy name tags/rings must not give hiders away through cover:
     // teammates always show; enemies only with line of sight nearby.
     const sameTeam = !!local && local.role === this.role;
@@ -670,10 +774,10 @@ class Actor {
         this.actions.get(this.curAnim)?.fadeOut(0.15);
         this.curAnim = '';
       }
-      const airborne = this.pos.y > groundHeightAt(world, this.pos.x, this.pos.z) + 0.25;
-      const lowerName = airborne ? (this.velY > 0.5 ? 'jump' : 'fall')
-        : this.crouching ? 'crouch'
-        : this.moving ? (this.sprinting ? 'sprint' : 'walk') : 'idle';
+      const airborne = this.pos.y > groundHeightAt(world, this.pos.x, this.pos.z) + 0.3;
+      const lowerName = airborne ? 'fall'
+        : this.speedNow > 5.6 ? 'sprint'
+        : this.speedNow > 0.35 ? 'walk' : 'idle';
       if (lowerName !== this.curLower) {
         const next = this.lowerActions.get(lowerName) || this.lowerActions.get('idle');
         const prev = this.lowerActions.get(this.curLower);
@@ -682,7 +786,13 @@ class Actor {
         this.curLower = lowerName;
       }
       const low = this.lowerActions.get(this.curLower);
-      if (low) low.timeScale = this.curLower === 'walk' || this.curLower === 'sprint' ? 1.3 : 1;
+      if (low) {
+        // Walk cycle synced to actual ground speed: stride rate scales
+        // with m/s so feet plant instead of skating at any pace
+        // (quiet walk, normal walk, sprint, speed-burst).
+        low.timeScale = this.curLower === 'walk' || this.curLower === 'sprint'
+          ? THREE.MathUtils.clamp(this.speedNow / 3.6, 0.55, 2.1) : 1;
+      }
       // arms posed after mixer.update below
     }
     this.mixer.update(dt);
@@ -702,19 +812,37 @@ class Actor {
       }
       if (this.headBone) this.headBone.rotation.copy(this.headBaseRot);
     }
-    // flashlight for seekers at night
-    const fl = this.role === 'seeker' && this.alive ? nightT * 160 : 0;
+    // flashlight for seekers at night; FLASHLIGHT FLOOD = mega beam.
+    // Fog eats the beam (shorter reach, brighter cone), rain dims it.
+    const flood = this.ability === 'flood' && abilityActive(this.abilityState, time);
+    const wdef = weatherById(game.weather);
+    const fl = this.role === 'seeker' && this.alive ? nightT * (flood ? 520 : 160) : 0;
     this.flashlight.intensity = fl;
+    this.flashlight.distance = (flood ? 62 : 34) * wdef.flashDist;
+    this.flashlight.angle = flood ? 0.72 : 0.42;
     if (fl > 0) {
       const d = this.aimDir(new THREE.Vector3());
-      this.flashlight.target.position.copy(d.multiplyScalar(18)).add(new THREE.Vector3(0, 1.4, 0));
+      this.flashlight.target.position.copy(d.multiplyScalar(flood ? 30 : 18)).add(new THREE.Vector3(0, 1.4, 0));
     }
+    // ability marker over hiders for the local seeker who fired it
+    let markerO = 0;
+    if (local && local.role === 'seeker' && local.alive && this.role === 'hider' && this.alive) {
+      const st = local.abilityState;
+      if (showsMarkers(st, time, local.aiming)) markerO = 0.95;
+      else if (st.ability === 'sonar' && abilityActive(st, time) && this.moving) markerO = 0.75;
+      if (markerO > 0 && local.ability) {
+        (this.marker.material as THREE.SpriteMaterial).color.setHex(abilityById(local.ability).color);
+      }
+    }
+    (this.marker.material as THREE.SpriteMaterial).opacity = markerO;
+    this.marker.visible = markerO > 0.02;
+    if (this.marker.visible) this.marker.scale.setScalar(0.8 + 0.18 * Math.sin(time * 9));
     // scope glint: visible to local player when this enemy is aiming
     let glintO = 0;
     if (local && !this.isLocal && this.alive && this.aiming && this.role !== local.role && local.alive) {
       const a = this.eyePos(new THREE.Vector3());
       const b = local.eyePos(new THREE.Vector3());
-      if (a.distanceTo(b) < 70 && hasLOS(world, a, b)) {
+      if (a.distanceTo(b) < weatherById(game.weather).glintDist && hasLOS(world, a, b)) {
         glintO = 0.55 + 0.45 * Math.sin(time * 14);
       }
     }
@@ -766,7 +894,7 @@ function spawnTracer(from: THREE.Vector3, to: THREE.Vector3, color: number) {
   // Glowing cylinder core (lines render 1px thin and look weak)
   const dir = new THREE.Vector3().subVectors(to, from);
   const len = Math.max(0.1, dir.length());
-  const geo = new THREE.CylinderGeometry(0.035, 0.012, len, 7, 1, true);
+  const geo = new THREE.CylinderGeometry(0.045, 0.014, len, 8, 1, true);
   const mat = new THREE.MeshBasicMaterial({
     color, transparent: true, opacity: 0.9,
     blending: THREE.AdditiveBlending, depthWrite: false,
@@ -782,7 +910,7 @@ const flashSprite = new THREE.Sprite(new THREE.SpriteMaterial({
   map: glintTexture(), color: 0xffd98a, transparent: true, opacity: 0,
   blending: THREE.AdditiveBlending, depthWrite: false,
 }));
-flashSprite.scale.setScalar(1.15);
+flashSprite.scale.setScalar(1.45);
 scene.add(flashSprite);
 interface Shell { mesh: THREE.Mesh; vel: THREE.Vector3; spin: number; until: number; }
 const shells: Shell[] = [];
@@ -825,7 +953,7 @@ function spawnBurst(at: THREE.Vector3, color: number, n = 16, speed = 3.2) {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const points = new THREE.Points(geo, new THREE.PointsMaterial({ color, size: 0.16, transparent: true, opacity: 1, depthWrite: false }));
+  const points = new THREE.Points(geo, new THREE.PointsMaterial({ color, size: 0.2, transparent: true, opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending }));
   scene.add(points);
   bursts.push({ points, vel, until: performance.now() / 1000 + 0.55 });
 }
@@ -871,7 +999,7 @@ function updateEffects(now: number, dt: number) {
 
 // ============================== Game state ==============================
 type Phase = 'menu' | 'lobby' | 'hide' | 'hunt' | 'end';
-const HIDE_TIME = 35; // bigger arena: hiders need longer to reach far spots
+const HIDE_TIME = 45; // bigger city (216m): hiders need time to reach far spots (maps CITY_TIMERS)
 const TOTAL_ACTORS = 6;
 const SEEKERS = 2;
 
@@ -887,6 +1015,8 @@ const game = {
   lastBroadcast: 0,
   coinLines: [] as [string, number][],
   coinTotal: 0,
+  weather: 'clear' as Weather,
+  huntStartedAt: 0,
 };
 const net = new Net();
 let sunsetWarned = false;
@@ -899,6 +1029,266 @@ function localActor(): Actor | null {
   return game.actors.find(a => a.id === game.localId) || null;
 }
 function nowS() { return performance.now() / 1000; }
+
+// ============================== Weather ==============================
+// Host rolls per round (~45% clear / 27.5% fog / 27.5% rain), synced
+// in the start message. Fog shortens view distance (scene fog), rain
+// adds streak particles + hiss + wet sheen. Shot/scope math unchanged.
+function applyWeather() {
+  const def = weatherById(game.weather);
+  if (scene.fog instanceof THREE.Fog) { scene.fog.near = def.fogNear; scene.fog.far = def.fogFar; }
+  gradeOverlay.style.opacity = game.weather === 'fog' ? '1' : game.weather === 'rain' ? '0.95' : '0.85';
+  // World owns the visual weather (rain streaks, wet ground, fog blend)
+  // when it provides the hook; our particles are the fallback only.
+  const worldWeather = typeof (world as any)?.setWeather === 'function';
+  if (worldWeather) (world as any).setWeather(game.weather, 1);
+  buildRain();
+  if (wetSheen) wetSheen.visible = game.weather === 'rain' && !worldWeather;
+}
+// Rain streaks: line segments in a box around the camera, falling and
+// wrapping. Count scales with graphics tier (off on Low).
+let rainLines: THREE.LineSegments | null = null;
+let rainVel: Float32Array | null = null;
+const RAIN_BOX = 46;
+function buildRain() {
+  const count = game.weather === 'rain' && typeof (world as any)?.setWeather !== 'function' ? rainCount(settings.graphics) : 0;
+  if (rainLines && ((rainLines.geometry.getAttribute('position') as THREE.BufferAttribute).count / 2) === count) return;
+  if (rainLines) { scene.remove(rainLines); rainLines.geometry.dispose(); rainLines = null; rainVel = null; }
+  if (!count) return;
+  const pos = new Float32Array(count * 6);
+  rainVel = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const x = (Math.random() - 0.5) * RAIN_BOX, y = Math.random() * 26, z = (Math.random() - 0.5) * RAIN_BOX;
+    pos.set([x, y, z, x + 0.06, y - 0.55, z], i * 6);
+    rainVel[i] = 17 + Math.random() * 8;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  rainLines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+    color: 0xa9c8ff, transparent: true, opacity: 0.42, depthWrite: false,
+  }));
+  rainLines.frustumCulled = false;
+  scene.add(rainLines);
+}
+// Wet-look ground sheen (cheap: one translucent plane, rain only).
+const wetSheen = new THREE.Mesh(
+  new THREE.PlaneGeometry(232, 232),
+  new THREE.MeshBasicMaterial({ color: 0x8fb8ff, transparent: true, opacity: 0.07, depthWrite: false }),
+);
+wetSheen.rotation.x = -Math.PI / 2;
+wetSheen.position.y = 0.04;
+wetSheen.visible = false;
+wetSheen.renderOrder = 1;
+scene.add(wetSheen);
+function updateRain(dt: number) {
+  if (!rainLines || !rainVel) return;
+  const attr = rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const arr = attr.array as Float32Array;
+  const cx = camera.position.x, cz = camera.position.z;
+  for (let i = 0; i < rainVel.length; i++) {
+    const j = i * 6;
+    arr[j + 1] -= rainVel[i] * dt;
+    arr[j + 4] -= rainVel[i] * dt;
+    if (arr[j + 1] < 0) {
+      const x = cx + (Math.random() - 0.5) * RAIN_BOX;
+      const z = cz + (Math.random() - 0.5) * RAIN_BOX;
+      const y = 20 + Math.random() * 8;
+      arr[j] = x; arr[j + 1] = y; arr[j + 2] = z;
+      arr[j + 3] = x + 0.06; arr[j + 4] = y - 0.55; arr[j + 5] = z;
+    }
+  }
+  attr.needsUpdate = true;
+}
+
+// ============================== Seeker abilities ==============================
+// One mystery ability per seeker per round, NOT told which. Firing it
+// names it (banner + signature sound). Host assigns + validates the
+// one use; guests ask with {t:'ability'} and everyone gets the
+// {t:'abilityUsed'} broadcast so effects render everywhere.
+function updateAbilityButton() {
+  const el = document.getElementById('btnAbility');
+  if (!el) return;
+  const me = localActor();
+  const show = !!me && me.alive && me.role === 'seeker'
+    && (game.phase === 'hunt' || game.phase === 'hide') && !spinnerActive && !killCam.active;
+  el.classList.toggle('hidden', !show);
+  el.classList.toggle('used', !!me && me.abilityUsed);
+  (el as HTMLButtonElement).disabled = !!me && me.abilityUsed;
+}
+/** Local player pressed ABILITY (touch button / Q key / click). */
+function requestLocalAbility() {
+  const me = localActor();
+  if (!me || me.role !== 'seeker' || !me.alive) return;
+  if (game.phase === 'hide') { centerMsg('Your mystery ability unlocks at night.', 1800); sfx.abilityDenied(); return; }
+  if (game.phase !== 'hunt') return;
+  if (me.abilityUsed) { centerMsg('Ability already used.', 1400); sfx.abilityDenied(); return; }
+  if (mode === 'guest') {
+    net.send('host', { t: 'ability' }); // host validates one-use + reveals which
+    return;
+  }
+  activateAbility(me, nowS());
+}
+/**
+ * Host/solo authoritative activation. Validates via pure logic,
+ * applies the effect, names it to its owner, broadcasts to guests.
+ */
+function activateAbility(a: Actor, now: number): boolean {
+  const st = a.abilityState;
+  const def = useAbility(st, game.phase, now);
+  if (!def) return false;
+  a.abilityUsed = true;
+  a.abilityUntil = st.activeUntil;
+  applyAbilityEffect(a, def.id, now, true);
+  if (mode === 'host') {
+    net.broadcast({ t: 'abilityUsed', id: a.id, ability: def.id, left: Math.max(0, a.abilityUntil - now) });
+  }
+  updateAbilityButton();
+  return true;
+}
+/** Render/announce an ability that just fired (owner or remote). */
+function applyAbilityEffect(a: Actor, ability: AbilityId, now: number, announce: boolean) {
+  const def = abilityById(ability);
+  a.ability = ability;
+  a.abilityUsed = true;
+  if (a.abilityUntil <= now && def.duration > 0) a.abilityUntil = now + def.duration;
+  spawnShockwave(a.pos, def.color);
+  spawnBurst(a.eyePos(new THREE.Vector3()), def.color, 22, 3.6);
+  const me = localActor();
+  if (announce && a.isLocal) {
+    banner(def.name);
+    centerMsg(def.desc, 3200);
+    sfx.ability(ability);
+    vibrate([40, 40, 90]);
+  } else if (announce && me && me.alive) {
+    killFeed(`${a.name} used ${def.name.replace('!', '')}`);
+    const d = me.pos.distanceTo(a.pos);
+    if (d < 60) sfx.ability(ability);
+  }
+  if (ability === 'decoy' && mode !== 'guest') {
+    // Fake shot elsewhere: sound + glint + tracer from a random spot
+    // 16-30m away, and enemy bots investigate / flinch toward it.
+    const ang = Math.random() * Math.PI * 2;
+    const dist = 16 + Math.random() * 14;
+    const lim = (world?.bounds || 108) - 6;
+    const spot = new THREE.Vector3(
+      THREE.MathUtils.clamp(a.pos.x + Math.sin(ang) * dist, -lim, lim), 1.55,
+      THREE.MathUtils.clamp(a.pos.z + Math.cos(ang) * dist, -lim, lim));
+    const dir = new THREE.Vector3(Math.sin(ang + 2.2), 0.02, Math.cos(ang + 2.2)).normalize();
+    const end = spot.clone().addScaledVector(dir, 42);
+    spawnTracer(spot, end, def.color);
+    spawnBurst(spot, 0xfff6b0, 14, 2.4);
+    if (me && !a.isLocal) {
+      const to = new THREE.Vector3().subVectors(spot, me.pos);
+      sfx.farShoot(to.length(), Math.sin(angleDiff(Math.atan2(to.x, to.z), look.yaw)) * -0.85);
+    }
+    for (const e of game.actors) {
+      if (!e.isBot || !e.alive || e.role === a.role) continue;
+      e.bot.lastSeenPos.copy(spot);
+      e.bot.lastSeenAt = now;
+      if (e.role === 'seeker') e.bot.state = 'investigate';
+      else if (e.bot.state === 'hidden') e.bot.peekAt = Math.min(e.bot.peekAt, now + 2.5);
+    }
+    if (mode === 'host') {
+      net.broadcast({ t: 'decoyFx', x: spot.x, y: spot.y, z: spot.z, tx: end.x, ty: end.y, tz: end.z });
+    }
+  }
+  if ((ability === 'reveal' || ability === 'sonar' || ability === 'thermal') && a.isBot) {
+    // AI seeker gains the information: head for the nearest hider
+    // (sonar only hears moving ones; reveal/thermal see everyone).
+    const hiders = game.actors.filter(e => e.role === 'hider' && e.alive
+      && (ability !== 'sonar' || e.moving));
+    hiders.sort((x, y) => a.pos.distanceTo(x.pos) - a.pos.distanceTo(y.pos));
+    if (hiders.length) {
+      a.bot.lastSeenPos.copy(hiders[0].pos);
+      a.bot.lastSeenAt = now;
+      a.bot.state = 'investigate';
+      a.bot.detect = Math.max(a.bot.detect, 0.35);
+    }
+  }
+  updateAbilityButton();
+}
+
+// ============================== Kill cam + spectate =============================
+// On death: ~2.6s reconstruction (camera rides the killer's shot to
+// your character, killer + gun named), tap to skip, then spectate
+// living players with big side arrows. DOM is JS-created (no HTML edit).
+interface KillCamInfo {
+  killerId: string; killerName: string; gunName: string;
+  origin: THREE.Vector3; end: THREE.Vector3; victimPos: THREE.Vector3;
+}
+const killCam: { active: boolean; startedAt: number; info: KillCamInfo | null } = {
+  active: false, startedAt: 0, info: null,
+};
+const KILLCAM_SECS = 2.6;
+let spectateId = '';
+const killCamEl = document.createElement('div');
+killCamEl.style.cssText = 'position:fixed;inset:0;z-index:28;display:none;pointer-events:auto;'
+  + 'background:linear-gradient(180deg,rgba(10,6,24,.45),transparent 30%,transparent 62%,rgba(10,6,24,.72));'
+  + 'color:#fff;text-align:center;font-family:inherit';
+killCamEl.innerHTML = '<div style="margin-top:9vh;font-weight:900;letter-spacing:3px;font-size:15px;color:#ff8f9a">KILL CAM</div>'
+  + '<div id="kcName" style="font-weight:900;font-size:34px;text-shadow:0 3px 0 rgba(0,0,0,.5)"></div>'
+  + '<div id="kcGun" style="font-weight:800;font-size:17px;color:#ffd23f"></div>'
+  + '<div style="position:absolute;bottom:7vh;left:0;right:0;font-weight:800;font-size:14px;opacity:.85">Tap to skip</div>';
+document.body.appendChild(killCamEl);
+killCamEl.addEventListener('pointerdown', (e) => { e.preventDefault(); endKillCam(); });
+const spectateEl = document.createElement('div');
+spectateEl.style.cssText = 'position:fixed;inset:0;z-index:27;display:none;pointer-events:none;color:#fff;font-family:inherit';
+spectateEl.innerHTML =
+  '<button id="specPrev" aria-label="Previous player" style="pointer-events:auto;position:absolute;left:max(14px,env(safe-area-inset-left));top:50%;transform:translateY(-50%);width:68px;height:96px;border-radius:20px;border:3px solid rgba(255,255,255,.6);background:rgba(16,24,60,.55);color:#fff;font-size:34px;font-weight:900">&#8249;</button>'
+  + '<button id="specNext" aria-label="Next player" style="pointer-events:auto;position:absolute;right:max(14px,env(safe-area-inset-right));top:50%;transform:translateY(-50%);width:68px;height:96px;border-radius:20px;border:3px solid rgba(255,255,255,.6);background:rgba(16,24,60,.55);color:#fff;font-size:34px;font-weight:900">&#8250;</button>'
+  + '<div id="specLabel" style="position:absolute;top:calc(10px + env(safe-area-inset-top));left:0;right:0;text-align:center;font-weight:900;font-size:19px;text-shadow:0 2px 0 rgba(0,0,0,.55)"></div>';
+document.body.appendChild(spectateEl);
+function startKillCam(info: KillCamInfo) {
+  if (game.phase === 'end') return;
+  killCam.active = true;
+  killCam.startedAt = nowS();
+  killCam.info = info;
+  aiming = false;
+  setScoped(false);
+  (document.getElementById('kcName')!).textContent = info.killerName + ' got you';
+  (document.getElementById('kcGun')!).textContent = info.gunName;
+  killCamEl.style.display = 'block';
+  spectateEl.style.display = 'none';
+  spawnTracer(info.origin, info.end, 0xffd23f);
+  sfx.killcam();
+  vibrate([90, 60, 90]);
+  updateAbilityButton();
+}
+function endKillCam() {
+  if (!killCam.active) return;
+  killCam.active = false;
+  killCamEl.style.display = 'none';
+  beginSpectate();
+}
+function livingSpectateTargets(): Actor[] {
+  return game.actors.filter(a => a.alive && !a.isLocal);
+}
+function beginSpectate() {
+  const targets = livingSpectateTargets();
+  if (!targets.length || game.phase === 'end' || game.phase === 'menu') { spectateEl.style.display = 'none'; return; }
+  if (!targets.some(a => a.id === spectateId)) spectateId = targets[0].id;
+  spectateEl.style.display = 'block';
+  updateSpectateLabel();
+}
+function cycleSpectate(dir: number) {
+  const targets = livingSpectateTargets();
+  if (!targets.length) return;
+  const i = targets.findIndex(a => a.id === spectateId);
+  spectateId = targets[(((i + dir) % targets.length) + targets.length) % targets.length].id;
+  sfx.spectate();
+  updateSpectateLabel();
+}
+function updateSpectateLabel() {
+  const a = game.actors.find(x => x.id === spectateId);
+  const el = document.getElementById('specLabel');
+  if (el && a) el.textContent = `SPECTATING ${a.name} — ${a.role.toUpperCase()}`;
+}
+function hideKillCamSpectate() {
+  killCam.active = false;
+  killCamEl.style.display = 'none';
+  spectateEl.style.display = 'none';
+  spectateId = '';
+}
 
 // ============================== Roster / round setup (host) ==============================
 function buildRoster() {
@@ -934,10 +1324,13 @@ function buildRoster() {
 }
 
 function startRound() {
-  // Random map every round (solo, PLAY AGAIN, and host START all land
-  // here). Host broadcasts the pick in the start message below so every
-  // guest loads the identical map.
-  rebuildWorld(randomMapId());
+  // ONE mode, ONE map, every entry point (solo PLAY, PLAY AGAIN, host
+  // START, guest 'again'). Host rolls the weather and broadcasts it.
+  game.mode = forceMode(game.mode);
+  game.weather = rollWeather();
+  hideKillCamSpectate();
+  rebuildWorld(CITY_MAP);
+  applyWeather();
   resetRangeDrop();
   buildRoster();
   const hiders = game.actors.filter(a => a.role === 'hider');
@@ -951,12 +1344,19 @@ function startRound() {
     a.yaw = Math.PI; // face into the city (-Z is yaw PI with our convention: dir=(sin,cos) -> (0,-1))
   });
   for (const a of game.actors) {
-    a.hp = maxHpForMode(game.mode); a.alive = true; a.elims = 0; a.survivedSecs = 0;
+    a.hp = maxHpForMode(ACTIVE_MODE); a.alive = true;
+    a.elims = 0; a.survivedSecs = 0;
     a.rangeScore = 0; a.rangeHits = 0; a.rangeStreak = 0; a.emoteClip = '';
-    a.input = emptyInput(); a.nextShotAt = 0; a.velY = 0;
+    a.input = emptyInput(); a.nextShotAt = 0; a.velY = 0; a.speedNow = 0;
+    a.ability = null; a.abilityUsed = false; a.abilityUntil = 0;
+    a.abilityDelay = 12 + Math.random() * 42;
     a.bot.state = a.role === 'hider' ? 'toHide' : 'caged';
     a.bot.detect = 0; a.bot.seenId = '';
     a.bot.peekAt = 0; a.bot.nextRelocateAt = 0; a.bot.quietRelocate = false;
+    a.bot.sweep = []; a.bot.sweepIdx = 0; a.bot.scanUntil = 0;
+    a.bot.reactAt = 0; a.bot.shotsFired = 0; a.bot.detourUntil = 0;
+    a.bot.spottedAt = -99; a.bot.freezeUntil = 0; a.bot.stuckAt = 0;
+    a.visualYaw = a.yaw;
     a.netPos.copy(a.pos); a.netYaw = a.yaw;
   }
   // AI hiders pick genuinely concealed spots: scored on cover, darkness,
@@ -971,7 +1371,13 @@ function startRound() {
       takenSpots.push(pick.spot.clone());
     }
   }
+  // Mystery abilities: one random roll per seeker (human + AI), not
+  // told which. Guests are NOT sent their roll — the host reveals it
+  // only when they fire it, so it stays a surprise.
+  const rolls = assignAbilities(seekers.map(a => a.id));
+  for (const a of seekers) a.ability = rolls.get(a.id) || null;
   game.phase = 'hide';
+  game.huntStartedAt = 0;
   game.nightT = 0; // round ALWAYS starts in bright daytime
   // Role spinner runs first; the hide clock includes it, so nobody loses
   // hiding time while their role is being revealed.
@@ -980,19 +1386,23 @@ function startRound() {
   sunsetWarned = false;
   game.startedAt = nowS();
   if (mode === 'host') {
-    net.broadcast({ t: 'start', roster: rosterMsg(), phaseEndsIn: SPIN_SECS + HIDE_TIME, gameMode: game.mode, map: currentMap });
+    net.broadcast({ t: 'start', roster: rosterMsg(), phaseEndsIn: SPIN_SECS + HIDE_TIME, gameMode: ACTIVE_MODE, map: CITY_MAP, weather: game.weather });
   }
   const me = localActor();
   hideAllScreens();
   showRoleSpinner(me?.role ?? 'hider', () => {
     showGameUI();
     sfx.hideStart();
-    centerMsg(me?.role === 'seeker' ? 'TARGET RANGE: shoot targets for bonus coins.' : 'RUN AND HIDE. 35 seconds.', 4200);
+    const wlabel = weatherById(game.weather).label;
+    centerMsg((me?.role === 'seeker'
+      ? 'TARGET RANGE: shoot targets for bonus coins. Mystery ability unlocks at night.'
+      : `RUN AND HIDE. ${HIDE_TIME} seconds.`) + (wlabel ? ` ${wlabel} coming.` : ''), 4200);
+    updateAbilityButton();
   });
 }
 
 function rosterMsg() {
-  return game.actors.map(a => ({ id: a.id, name: a.name, role: a.role, gun: a.gun.id, skin: a.skin.id, outfit: a.outfitId, gear: a.gearId, isBot: a.isBot, x: a.pos.x, z: a.pos.z, yaw: a.yaw }));
+  return game.actors.map(a => ({ id: a.id, name: a.name, role: a.role, gun: a.gun.id, skin: a.skin.id, outfit: a.outfitId, gear: a.gearId, isBot: a.isBot, x: a.pos.x, z: a.pos.z, yaw: a.yaw, abilityUsed: a.abilityUsed }));
 }
 
 // ============================== Shooting (host authoritative) ==============================
@@ -1045,23 +1455,27 @@ function fireShot(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3): bo
   const muzzle = shooter.eyePos(new THREE.Vector3()).addScaledVector(dir, 0.7);
   muzzle.y -= 0.18;
   applyShotFx(shooter, muzzle, end, victim !== null);
-  // bots hear the shot
+  // Bots hear the shot: seekers investigate the shooter's position,
+  // hiders note the danger (and relocate if it was close).
   for (const a of game.actors) {
-    if (a.isBot && a.alive && a.role !== shooter.role && a.pos.distanceTo(shooter.pos) < 62) {
+    if (a.isBot && a.alive && a.role !== shooter.role && a.pos.distanceTo(shooter.pos) < 68) {
       a.bot.lastSeenPos.copy(shooter.pos);
       a.bot.lastSeenAt = now;
-      if (a.role === 'seeker') a.bot.state = 'investigate';
-      else if (a.bot.state === 'hidden') a.bot.peekAt = now + 5 + Math.random() * 6;
+      if (a.role === 'seeker' && a.bot.state !== 'engage') a.bot.state = 'investigate';
+      else if (a.role === 'hider' && a.bot.state === 'hidden') {
+        a.bot.peekAt = now + 5 + Math.random() * 6;
+        if (a.pos.distanceTo(shooter.pos) < 24) a.bot.nextRelocateAt = Math.min(a.bot.nextRelocateAt || now + 2, now + 2);
+      }
     }
   }
   let infected = false;
   if (victim) {
     victim.lastHurtAt = now;
-    infected = shouldInfect(game.mode, shooter.role, victim.role);
+    infected = shouldInfect(ACTIVE_MODE, shooter.role, victim.role);
     if (infected) {
       // Infected Night: a seeker's hit converts the hider into a seeker.
       victim.setRole('seeker');
-      victim.hp = maxHpForMode(game.mode);
+      victim.hp = maxHpForMode(ACTIVE_MODE);
       victim.bot.state = victim.isBot ? 'patrol' : victim.bot.state;
       victim.bot.detect = 0; victim.bot.seenId = '';
       shooter.elims++;
@@ -1075,7 +1489,7 @@ function fireShot(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3): bo
       }
       if (shooter.isLocal) { showHitmarker(true); sfx.kill(); vibrate(45); }
     } else {
-      victim.hp -= damageForMode(game.mode, shooter.gun.damage);
+      victim.hp -= damageForMode(ACTIVE_MODE, shooter.gun.damage);
       const killed = victim.hp <= 0;
       if (killed) {
         victim.hp = 0; victim.alive = false;
@@ -1087,9 +1501,21 @@ function fireShot(shooter: Actor, origin: THREE.Vector3, dir: THREE.Vector3): bo
       if (shooter.isLocal) { showHitmarker(killed); killed ? sfx.kill() : sfx.hit(); if (killed) vibrate(45); }
       if (victim.isLocal) { sfx.hurt(); damageFlash(); vibrate(90); }
     }
+    if (!victim.alive && victim.isLocal) {
+      startKillCam({
+        killerId: shooter.id, killerName: shooter.name, gunName: shooter.gun.name,
+        origin: origin.clone(), end: end.clone(), victimPos: victim.pos.clone(),
+      });
+    }
     if (mode === 'host') {
       net.send(shooter.id, { t: 'hitconfirm', killed: infected || !victim.alive });
       net.send(victim.id, { t: infected ? 'infected' : 'hurt' });
+      if (!victim.alive) {
+        net.send(victim.id, {
+          t: 'killcam', killerId: shooter.id, killerName: shooter.name, gunName: shooter.gun.name,
+          ox: origin.x, oy: origin.y, oz: origin.z, tx: end.x, ty: end.y, tz: end.z,
+        });
+      }
     }
     checkWin();
   }
@@ -1323,7 +1749,7 @@ function endRound(winner: Role) {
     const lines: [string, number][] = [];
     const won = a.role === winner;
     lines.push([won ? 'Win bonus' : 'Playing bonus', won ? 100 : 40]);
-    if (a.elims > 0) lines.push([`${game.mode === 'infected' && a.role === 'seeker' ? 'Infections / eliminations' : 'Eliminations'} x${a.elims}`, a.elims * 25]);
+    if (a.elims > 0) lines.push([`Eliminations x${a.elims}`, a.elims * 25]);
     if (a.rangeScore > 0) lines.push([`Target range x${a.rangeHits}`, a.rangeScore]);
     if (a.role === 'hider') {
       const surviveBonus = a.alive ? 50 : Math.floor(a.survivedSecs / 30) * 10;
@@ -1366,20 +1792,21 @@ function simulate(dt: number) {
   // phase transitions
   if (game.phase === 'hide' && now >= game.phaseEndsAt) {
     game.phase = 'hunt';
-    game.phaseEndsAt = now + modeById(game.mode).huntTime;
+    game.huntStartedAt = now;
+    game.phaseEndsAt = now + modeById(ACTIVE_MODE).huntTime;
     beginRangeDrop(); // walls drop, range disappears, seekers released
-    banner('NIGHT FALLS');
-    centerMsg(game.mode === 'infected'
-      ? 'Seekers released. Do not get infected.'
-      : game.mode === 'oneshot'
-        ? 'Seekers released. One hit eliminates.'
-        : 'Seekers released. Hiders, fight back.', 3600);
+    banner(weatherById(game.weather).label || 'NIGHT FALLS');
+    centerMsg('Seekers released. Hiders, fight back.'
+      + (localActor()?.role === 'seeker' ? ' Tap ABILITY to fire your mystery ability.' : ''), 3600);
     sfx.night();
+    if (game.weather === 'rain') setTimeout(() => sfx.thunder(), 900);
+    buildSeekerSweeps();
     for (const a of game.actors) {
-      if (a.role === 'seeker' && a.isBot) a.bot.state = 'patrol';
+      if (a.role === 'seeker' && a.isBot) a.bot.state = 'sweep';
       if (a.role === 'hider' && a.isBot) a.bot.state = 'hidden';
     }
-    if (mode === 'host') net.broadcast({ t: 'phase', phase: 'hunt', endsIn: modeById(game.mode).huntTime });
+    updateAbilityButton();
+    if (mode === 'host') net.broadcast({ t: 'phase', phase: 'hunt', endsIn: modeById(ACTIVE_MODE).huntTime, weather: game.weather });
   } else if (game.phase === 'hunt' && now >= game.phaseEndsAt) {
     endRound('hider');
   }
@@ -1396,7 +1823,7 @@ function simulate(dt: number) {
     // Time-based (not per-frame) so low FPS can't delay nightfall:
     // sunset finish 0.85 -> full night over first 4s, sunrise last 6s.
     const left = game.phaseEndsAt - now;
-    const elapsed = modeById(game.mode).huntTime - left;
+    const elapsed = modeById(ACTIVE_MODE).huntTime - left;
     game.nightT = left < 6 ? left / 6 : Math.min(1, 0.85 + Math.max(0, elapsed) / 4 * 0.15);
   } else if (game.phase === 'end') {
     game.nightT = Math.max(0, game.nightT - dt / 4);
@@ -1406,7 +1833,7 @@ function simulate(dt: number) {
     if (!a.alive) { a.moving = false; a.sprinting = false; a.aiming = false; continue; }
     if (a.role === 'hider' && game.phase === 'hunt') a.survivedSecs += dt;
     // regen
-    const maxHp = maxHpForMode(game.mode);
+    const maxHp = maxHpForMode(ACTIVE_MODE);
     if (maxHp > 1 && a.hp < maxHp && now - a.lastHurtAt > 6) a.hp = Math.min(maxHp, a.hp + 9 * dt);
     if (a.isBot) botThink(a, dt, now);
     stepActor(a, dt, now);
@@ -1415,11 +1842,13 @@ function simulate(dt: number) {
   if (mode === 'host' && now - game.lastBroadcast > 1 / 15) {
     game.lastBroadcast = now;
     net.broadcast({
-      t: 'state', phase: game.phase, endsIn: Math.max(0, game.phaseEndsAt - now), nightT: game.nightT,
+      t: 'state', phase: game.phase, endsIn: Math.max(0, game.phaseEndsAt - now), nightT: game.nightT, weather: game.weather,
       actors: game.actors.map(a => ({
         id: a.id, x: +a.pos.x.toFixed(2), y: +a.pos.y.toFixed(2), z: +a.pos.z.toFixed(2),
         yaw: +a.yaw.toFixed(3), pitch: +a.pitch.toFixed(3), hp: Math.round(a.hp),
-        alive: a.alive, role: a.role, aim: a.aiming, crouch: a.crouching, move: a.moving, sprint: a.sprinting,
+        alive: a.alive, role: a.role, aim: a.aiming, move: a.moving, sprint: a.sprinting, speed: +a.speedNow.toFixed(2),
+        // ability identity only AFTER it is spent (it is named then anyway)
+        ab: a.abilityUsed ? a.ability : null, abLeft: Math.max(0, +(a.abilityUntil - now).toFixed(2)),
       })),
     });
   }
@@ -1430,9 +1859,9 @@ function stepActor(a: Actor, dt: number, now: number) {
   a.yaw = inp.yaw;
   a.pitch = THREE.MathUtils.clamp(inp.pitch, -1.25, 1.25);
   a.aiming = inp.aim && (game.phase === 'hunt' || game.phase === 'hide');
-  a.crouching = inp.crouch;
   const caged = game.phase === 'hide' && a.role === 'seeker';
-  let speed = a.crouching ? 2.1 : inp.sprint && !a.aiming ? 7.4 : 4.9;
+  let speed = (inp.sprint && !a.aiming ? 7.4 : 4.9) * (inp.speedScale || 1);
+  speed *= speedMultiplier(a.abilityState, now); // SPEED BURST
   if (a.aiming) speed = Math.min(speed, 2.4);
   const fwd = new THREE.Vector3(Math.sin(a.yaw), 0, Math.cos(a.yaw));
   const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
@@ -1441,7 +1870,8 @@ function stepActor(a: Actor, dt: number, now: number) {
     .addScaledVector(right, inp.mx);
   const mag = Math.min(1, wish.length());
   a.moving = mag > 0.08 && !caged;
-  a.sprinting = a.moving && inp.sprint && !a.aiming && !a.crouching;
+  a.sprinting = a.moving && inp.sprint && !a.aiming;
+  const prevX = a.pos.x, prevZ = a.pos.z;
   if (a.moving) {
     wish.normalize().multiplyScalar(speed * mag * dt);
     // Sub-step + collide each step: a sprint frame moves ~0.37m, enough
@@ -1453,24 +1883,21 @@ function stepActor(a: Actor, dt: number, now: number) {
       collideCircle(world, a.pos, 0.42, a.pos.y);
     }
   }
-  // jump / gravity (height-aware: rooftops, ramps, Moon Base gravity)
+  // No jump: gravity only settles falls off roof edges. Ramps/steps
+  // snap up; small drops snap down; big drops fall and land.
   const groundY = groundHeightAt(world, a.pos.x, a.pos.z);
-  const grounded = a.pos.y <= groundY + 0.02;
-  if (inp.jump && grounded && !caged) {
-    a.velY = world.gravity < 0.8 ? 5.6 : 5.2;
-    if (a.isLocal) sfx.jump();
-  }
-  if (!grounded || a.velY > 0) {
-    a.velY -= 14 * world.gravity * dt;
+  if (a.pos.y > groundY + 0.55) {
+    a.velY -= 14 * dt;
     a.pos.y += a.velY * dt;
-    const gy = groundHeightAt(world, a.pos.x, a.pos.z);
-    if (a.pos.y <= gy) {
+    if (a.pos.y <= groundY) {
       if (a.isLocal && a.velY < -4.5) sfx.land();
-      a.pos.y = gy; a.velY = 0;
+      a.pos.y = groundY; a.velY = 0;
     }
-  } else if (groundY > a.pos.y) {
-    a.pos.y = groundY; // walked up a ramp / step
+  } else {
+    a.pos.y = groundY;
+    a.velY = 0;
   }
+  a.speedNow = dt > 0 ? Math.hypot(a.pos.x - prevX, a.pos.z - prevZ) / dt : 0;
   collideCircle(world, a.pos, 0.42, a.pos.y);
   if (caged) {
     a.pos.x = THREE.MathUtils.clamp(a.pos.x, -7.6, 7.6);
@@ -1491,19 +1918,49 @@ function stepActor(a: Actor, dt: number, now: number) {
 }
 
 // ============================== Bot AI ==============================
+// Seekers: systematic sweep of scored hide spots (alleys, shadows,
+// rooftops, behind cover) in a nearest-neighbour tour, split between
+// the two seekers so they cover different halves; investigate shots
+// and scope glints; fair aim (reaction delay + first-shot wobble).
+// Hiders: strong standing spots, freeze while watched, relocate when
+// spotted/shot at, quiet dark routes, never cluster, never wander lit
+// open ground. Steering probes ahead/sides so bots slide around walls
+// instead of grinding them; stuck bots detour and repath.
+
 function botMoveToward(a: Actor, target: THREE.Vector3, dt: number, sprint = false): number {
-  const to = new THREE.Vector3().subVectors(target, a.pos); to.y = 0;
-  const dist = to.length();
-  if (dist < 0.6) { a.input.mx = 0; a.input.mz = 0; a.input.sprint = false; return dist; }
+  const now = nowS();
+  const b = a.bot;
+  // Active detour (wall avoidance) overrides the goal briefly.
+  let goal = target;
+  if (now < b.detourUntil && a.pos.distanceTo(b.detour) > 0.8) goal = b.detour;
+  const to = new THREE.Vector3().subVectors(goal, a.pos); to.y = 0;
+  const dist = Math.hypot(target.x - a.pos.x, target.z - a.pos.z);
+  if (to.length() < 0.55) { a.input.mx = 0; a.input.mz = 0; a.input.sprint = false; return dist; }
   const desiredYaw = Math.atan2(to.x, to.z);
-  // steer: face movement unless aiming at someone
-  if (!a.input.aim) a.input.yaw = turnToward(a.input.yaw, desiredYaw, dt * 5);
-  // obstacle probe: if blocked ahead, veer
-  const fwd = new THREE.Vector3(Math.sin(desiredYaw), 0, Math.cos(desiredYaw));
-  const probe = a.pos.clone().addScaledVector(fwd, 1.6); probe.y = 1;
-  const blocked = raycastWorld(world, a.eyePos(new THREE.Vector3()), fwd, 1.7) < 1.7;
-  const moveYaw = blocked ? desiredYaw + (a.bot.stuckAt > 0 ? 1.15 : -1.15) : desiredYaw;
-  // convert world move dir into input axes relative to facing
+  if (!a.input.aim) a.input.yaw = turnToward(a.input.yaw, desiredYaw, dt * 5.5);
+  // Steering: probe ahead; if blocked, pick the veer side whose probe
+  // is clearer and that still makes progress toward the goal.
+  const eye = a.eyePos(new THREE.Vector3());
+  const probeClear = (yaw: number, len: number) => {
+    const d = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    return raycastWorld(world, eye, d, len);
+  };
+  let moveYaw = desiredYaw;
+  const ahead = probeClear(desiredYaw, 2.1);
+  if (ahead < 1.55) {
+    let bestScore = -Infinity;
+    for (const side of [1, -1]) {
+      for (const ang of [0.65, 1.15, 1.65]) {
+        const yaw = desiredYaw + side * ang;
+        const clear = probeClear(yaw, 2.4);
+        const progress = Math.cos(ang); // still heading roughly to goal
+        const score = clear * 1.4 + progress * 1.2 + (side === b.veerSide ? 0.25 : 0);
+        if (score > bestScore) { bestScore = score; moveYaw = yaw; b.veerSide = side; }
+      }
+    }
+    // Face the way we are actually sliding so the walk cycle matches.
+    if (!a.input.aim) a.input.yaw = turnToward(a.input.yaw, moveYaw, dt * 6);
+  }
   const md = new THREE.Vector3(Math.sin(moveYaw), 0, Math.cos(moveYaw));
   const f = new THREE.Vector3(Math.sin(a.input.yaw), 0, Math.cos(a.input.yaw));
   const r = new THREE.Vector3(-f.z, 0, f.x);
@@ -1517,7 +1974,6 @@ function botNavigate(a: Actor, target: THREE.Vector3, dt: number, sprint = false
   const targetRoof = target.y > 1.5;
   const onRoof = a.pos.y > 1.5;
   if (targetRoof !== onRoof && world.roofAccess.length) {
-    // pick the access whose spot is nearest the roof end of the trip
     const roofPoint = targetRoof ? target : a.pos;
     let best = world.roofAccess[0];
     let bestD = Infinity;
@@ -1526,7 +1982,6 @@ function botNavigate(a: Actor, target: THREE.Vector3, dt: number, sprint = false
       if (d < bestD) { bestD = d; best = ra; }
     }
     if (targetRoof) {
-      // ground -> ramp base -> roof top -> spot
       if (a.pos.y < 0.4 && a.pos.distanceTo(best.base) > 1.3) {
         botMoveToward(a, best.base, dt, sprint);
         return a.pos.distanceTo(target);
@@ -1536,7 +1991,6 @@ function botNavigate(a: Actor, target: THREE.Vector3, dt: number, sprint = false
         return a.pos.distanceTo(target);
       }
     } else {
-      // roof -> ramp top -> base -> ground target
       if (a.pos.distanceTo(best.top) > 0.9 && a.pos.y > 0.4) {
         botMoveToward(a, best.top, dt, false);
         return a.pos.distanceTo(target);
@@ -1555,15 +2009,21 @@ function turnToward(cur: number, target: number, maxStep: number): number {
   while (d < -Math.PI) d += Math.PI * 2;
   return cur + THREE.MathUtils.clamp(d, -maxStep, maxStep);
 }
-function botStop(a: Actor) { a.input.mx = 0; a.input.mz = 0; a.input.sprint = false; }
+function botStop(a: Actor) { a.input.mx = 0; a.input.mz = 0; a.input.sprint = false; a.input.speedScale = 1; }
 
-function botCanSee(a: Actor, target: Actor, now: number): boolean {
+function botCanSee(a: Actor, target: Actor, _now: number): boolean {
   if (!target.alive) return false;
   const dist = a.pos.distanceTo(target.pos);
   const lit = litAmount(world, target.pos);
-  let range = 30 + lit * 40; // dark = hard to spot, lit = easy
-  if (target.crouching && !target.moving) range *= 0.7; // frozen in cover
-  if (target.aiming) range *= 1.18; // scope glint gives them away
+  // Dark + still + standing in cover = hard to spot; lit / moving /
+  // aiming (glint) = easy. Weather shortens everyone's eyes.
+  let range = (26 + lit * 44) * weatherById(game.weather).botVision;
+  if (!target.moving) range *= 0.72;
+  if (target.aiming) range *= 1.25;
+  if (target.sprinting) range *= 1.15;
+  // THERMAL SCOPE: scoped seeker sees hiders through walls.
+  const thermal = a.ability === 'thermal' && abilityActive(a.abilityState, nowS()) && a.aiming;
+  if (thermal && a.role === 'seeker') return dist < 85;
   if (dist > range) return false;
   const to = new THREE.Vector3().subVectors(target.pos, a.pos); to.y = 0;
   const ang = Math.abs(angleDiff(Math.atan2(to.x, to.z), a.yaw));
@@ -1585,18 +2045,25 @@ function botAimAndShoot(a: Actor, target: Actor, dt: number, now: number) {
   const dist = to.length();
   const desiredYaw = Math.atan2(to.x, to.z);
   const desiredPitch = Math.asin(THREE.MathUtils.clamp(to.y / dist, -1, 1));
-  const turnRate = 2.6 * a.bot.skill;
+  const turnRate = 2.4 * a.bot.skill;
   a.input.yaw = turnToward(a.input.yaw, desiredYaw, dt * turnRate);
   a.input.pitch += THREE.MathUtils.clamp(desiredPitch - a.input.pitch, -dt * turnRate, dt * turnRate);
   a.input.aim = true;
   const aligned = Math.abs(angleDiff(desiredYaw, a.input.yaw)) < 0.06 && Math.abs(desiredPitch - a.input.pitch) < 0.06;
-  if (aligned && now >= a.bot.aimUntil && now >= a.nextShotAt) {
-    // add aim error, worse at long range / vs moving target
-    const err = (0.012 + dist * 0.00045) / a.bot.skill * (target.moving ? 1.7 : 1) * (target.crouching ? 1.35 : 1);
+  // Fair aim: reaction delay after spotting, a beat between shots, and
+  // real miss chance — first shot wilder, moving/dark targets harder.
+  if (aligned && now >= a.bot.reactAt && now >= a.bot.aimUntil && now >= a.nextShotAt) {
+    const lit = litAmount(world, target.pos);
+    let err = (0.016 + dist * 0.00055) / a.bot.skill
+      * (target.moving ? 1.8 : 1)
+      * (target.sprinting ? 1.35 : 1)
+      * (1.25 - lit * 0.45);
+    if (a.bot.shotsFired === 0) err *= 1.9; // opening shot often misses
     a.input.yaw += (Math.random() - 0.5) * 2 * err;
     a.input.pitch += (Math.random() - 0.5) * 2 * err;
     a.input.fire = true;
-    a.bot.aimUntil = now + 0.55 + Math.random() * 0.8;
+    a.bot.shotsFired++;
+    a.bot.aimUntil = now + 0.65 + Math.random() * 0.95;
   }
 }
 
@@ -1609,7 +2076,7 @@ function relocateHider(a: Actor, threat: Actor | null, now: number, quiet: boole
     from: a.pos,
     avoid,
     threat: threat?.pos,
-    minThreatDist: quiet ? 24 : 32,
+    minThreatDist: quiet ? 26 : 34,
     exclude: a.bot.hideSpot,
   });
   a.bot.hideSpot.copy(pick.spot);
@@ -1617,38 +2084,74 @@ function relocateHider(a: Actor, threat: Actor | null, now: number, quiet: boole
   a.bot.state = 'flee';
   a.bot.quietRelocate = quiet;
   a.bot.peekAt = now + 6 + Math.random() * 7;
-  a.bot.nextRelocateAt = now + 22 + Math.random() * 14;
+  a.bot.nextRelocateAt = now + 24 + Math.random() * 14;
+}
+
+/**
+ * Build each AI seeker's sweep: the best hide spots in a sensible
+ * nearest-neighbour tour from the seeker spawn, interleaved between
+ * seekers so they clear different ground instead of following each
+ * other. Rooftops, alleys and shadow spots are all in the scored list.
+ */
+function buildSeekerSweeps() {
+  const seekers = game.actors.filter(a => a.isBot && a.role === 'seeker');
+  if (!seekers.length) return;
+  const scored = scoredHideSpots(world).slice(0, 40).map(c => c.spot.clone());
+  // nearest-neighbour tour
+  const tour: THREE.Vector3[] = [];
+  let cur = world.seekerSpawn.clone();
+  const pool = [...scored];
+  while (pool.length) {
+    let bi = 0, bd = Infinity;
+    pool.forEach((p, i) => { const d = p.distanceTo(cur); if (d < bd) { bd = d; bi = i; } });
+    cur = pool.splice(bi, 1)[0];
+    tour.push(cur.clone());
+  }
+  seekers.forEach((a, si) => {
+    a.bot.sweep = tour.filter((_, i) => i % seekers.length === si);
+    // sprinkle patrol points so open ground between spots gets crossed
+    a.bot.sweepIdx = 0;
+  });
 }
 
 function botThink(a: Actor, dt: number, now: number) {
   const b = a.bot;
   a.input.fire = false;
-  a.input.jump = false;
-  // stuck detection
-  if (now - b.stuckAt > 1.2) {
-    if (a.moving && a.pos.distanceTo(b.lastPos) < 0.35) b.stuckAt = now + Math.random() * 0.8;
+  a.input.speedScale = 1;
+  // Stuck detection -> detour waypoint to the side + repath. A bot
+  // that is trying to move but not progressing slides around the
+  // obstacle instead of grinding the wall forever.
+  if (now - b.stuckAt > 1.1) {
+    if (a.moving && a.pos.distanceTo(b.lastPos) < 0.4 && now >= b.detourUntil) {
+      b.veerSide = -b.veerSide;
+      const sideYaw = a.yaw + b.veerSide * (Math.PI / 2);
+      const lim = (world?.bounds || 108) - 4;
+      b.detour.set(
+        THREE.MathUtils.clamp(a.pos.x + Math.sin(sideYaw) * 5, -lim, lim), a.pos.y,
+        THREE.MathUtils.clamp(a.pos.z + Math.cos(sideYaw) * 5, -lim, lim));
+      b.detourUntil = now + 1.6;
+      b.repathAt = 0;
+    }
     b.lastPos.copy(a.pos);
-    if (b.stuckAt < now) b.stuckAt = 0;
+    b.stuckAt = now;
   }
 
   if (game.phase === 'hide') {
     a.input.aim = false;
     if (a.role === 'hider') {
       const d = botNavigate(a, b.hideSpot, dt, true);
-      a.input.crouch = d < 2.4;
-      if (d < 1.2) {
+      if (d < 1.15) {
         botStop(a);
+        // Face outward from cover so they watch the approach.
         if (b.state !== 'hidden') {
           b.state = 'hidden';
           b.peekAt = now + 7 + Math.random() * 8;
-          b.nextRelocateAt = now + 24 + Math.random() * 16;
+          b.nextRelocateAt = now + 26 + Math.random() * 16;
         }
       }
     } else {
-      // Seeker bots use the target range too — aim at a moving target
-      // and fire now and then (host scores it like a human).
+      // Seeker bots use the target range too.
       botStop(a);
-      a.input.crouch = false;
       a.input.aim = true;
       const idx = Math.abs(Math.floor(a.pos.x * 10)) % RANGE_TARGETS;
       const pose = rangeTargetPose(idx, hideElapsed());
@@ -1672,63 +2175,129 @@ function botThink(a: Actor, dt: number, now: number) {
   if (!enemies.length) { botStop(a); return; }
 
   if (a.role === 'seeker') {
-    // find visible hider
+    // Spot a hider (nearest visible), or catch a scope glint.
     let seen: Actor | null = null;
-    for (const e of enemies) if (botCanSee(a, e, now)) { seen = e; break; }
+    for (const e of enemies) {
+      if (botCanSee(a, e, now) && (!seen || a.pos.distanceTo(e.pos) < a.pos.distanceTo(seen.pos))) seen = e;
+    }
+    if (!seen) {
+      for (const e of enemies) {
+        if (!e.aiming || a.pos.distanceTo(e.pos) > weatherById(game.weather).glintDist) continue;
+        if (hasLOS(world, a.eyePos(new THREE.Vector3()), e.eyePos(new THREE.Vector3()))) {
+          b.lastSeenPos.copy(e.pos);
+          b.lastSeenAt = now;
+          if (b.state !== 'engage') b.state = 'investigate';
+          break;
+        }
+      }
+    }
     if (seen) {
+      if (b.seenId !== seen.id || b.detect <= 0.05) {
+        b.reactAt = now + (0.4 + Math.random() * 0.35) / b.skill; // reaction time
+        b.shotsFired = 0;
+      }
       b.seenId = seen.id;
       b.lastSeenPos.copy(seen.pos);
       b.lastSeenAt = now;
       const lit = litAmount(world, seen.pos);
-      b.detect += dt * (0.55 + lit * 1.5) * b.skill;
+      b.detect += dt * (0.6 + lit * 1.6 + (seen.moving ? 0.5 : 0)) * b.skill;
     } else {
-      b.detect = Math.max(0, b.detect - dt * 0.7);
+      b.detect = Math.max(0, b.detect - dt * 0.65);
     }
     const target = game.actors.find(e => e.id === b.seenId && e.alive);
     if (target && b.detect > 0.55 && now - b.lastSeenAt < 2.5) {
+      b.state = 'engage';
       const d = a.pos.distanceTo(target.pos);
-      if (d > 15) botNavigate(a, target.pos, dt, false);
+      if (d > 16) botNavigate(a, target.pos, dt, d > 34);
+      else if (d < 7) botMoveToward(a, a.pos.clone().add(new THREE.Vector3(a.pos.x - target.pos.x, 0, a.pos.z - target.pos.z)), dt, false);
       else botStop(a);
-      a.input.crouch = d > 22;
       botAimAndShoot(a, target, dt, now);
       return;
     }
     a.input.aim = false;
-    a.input.crouch = false;
-    if (b.state === 'investigate' && now - b.lastSeenAt < 14) {
-      const d = botNavigate(a, b.lastSeenPos, dt, true);
-      if (d < 2.5) { b.state = 'patrol'; b.repathAt = 0; }
+    // AI mystery ability at a sensible moment (pure decision logic).
+    const huntElapsed = game.huntStartedAt ? now - game.huntStartedAt : 0;
+    if (shouldAiUseAbility({
+      ability: a.ability, used: a.abilityUsed,
+      huntElapsed, huntLeft: Math.max(0, game.phaseEndsAt - now),
+      sinceContact: now - b.lastSeenAt,
+      targetDist: b.sweep.length ? a.pos.distanceTo(b.sweep[b.sweepIdx % b.sweep.length]) : Infinity,
+      delay: a.abilityDelay,
+    })) {
+      activateAbility(a, now);
+    }
+    if (b.state === 'investigate' && now - b.lastSeenAt < 16) {
+      const d = botNavigate(a, b.lastSeenPos, dt, a.pos.distanceTo(b.lastSeenPos) > 26);
+      if (d < 2.6) {
+        // Arrived: scan the area before resuming the sweep.
+        if (!b.scanUntil) b.scanUntil = now + 1.5;
+        botStop(a);
+        a.input.yaw += dt * 1.7 * b.veerSide;
+        if (now >= b.scanUntil) { b.state = 'sweep'; b.lastSeenAt = -99; b.scanUntil = 0; }
+      }
       return;
     }
-    // patrol
-    if (now >= b.repathAt || a.pos.distanceTo(b.target) < 2) {
-      b.target.copy(world.patrolPoints[Math.floor(Math.random() * world.patrolPoints.length)]);
-      // bias patrol toward hiding areas sometimes
-      if (Math.random() < 0.45) b.target.copy(pickHideSpot(world, { from: a.pos }).spot);
-      b.repathAt = now + 9 + Math.random() * 6;
+    if (b.state === 'patrol') {
+      const d = botNavigate(a, b.target, dt, false);
+      if (d < 2.2 || now >= b.repathAt) b.state = 'sweep';
+      return;
     }
-    botNavigate(a, b.target, dt, Math.random() < 0.5);
+    // Systematic sweep of hide spots; scan each on arrival.
+    if (!b.sweep.length) buildSeekerSweeps();
+    if (b.sweep.length) {
+      const spot = b.sweep[b.sweepIdx % b.sweep.length];
+      const d = botNavigate(a, spot, dt, a.pos.distanceTo(spot) > 30);
+      if (d < 2.3) {
+        if (!b.scanUntil) b.scanUntil = now + 1.25;
+        botStop(a);
+        a.input.yaw += dt * 1.9 * (b.sweepIdx % 2 ? 1 : -1);
+        a.input.pitch = Math.sin(now * 0.9) * 0.08;
+        if (now >= b.scanUntil) {
+          b.sweepIdx++;
+          b.scanUntil = 0;
+          // Occasionally re-check a patrol point between spots.
+          if (b.sweepIdx % 4 === 3 && world.patrolPoints.length) {
+            b.target.copy(world.patrolPoints[Math.floor(Math.random() * world.patrolPoints.length)]);
+            b.state = 'patrol';
+            b.repathAt = now + 8;
+          }
+        }
+      }
+      return;
+    }
+    botNavigate(a, world.patrolPoints[0] || a.pos, dt, false);
     return;
   }
 
   // ---- hider bot ----
   const threat = enemies
-    .filter(e => botCanSee(a, e, now) || a.pos.distanceTo(e.pos) < 9)
+    .filter(e => botCanSee(a, e, now) || a.pos.distanceTo(e.pos) < 11)
     .sort((x, y) => a.pos.distanceTo(x.pos) - a.pos.distanceTo(y.pos))[0];
   const recentlyHurt = now - a.lastHurtAt < 2.5;
   const threatDist = threat ? a.pos.distanceTo(threat.pos) : Infinity;
   const threatSeesMe = !!threat && botCanSee(threat, a, now);
-  const threatLooking = !!threat && threatDist < 55
-    && Math.abs(angleDiff(Math.atan2(a.pos.x - threat.pos.x, a.pos.z - threat.pos.z), threat.yaw)) < 0.38
+  const threatLooking = !!threat && threatDist < 58
+    && Math.abs(angleDiff(Math.atan2(a.pos.x - threat.pos.x, a.pos.z - threat.pos.z), threat.yaw)) < 0.4
     && hasLOS(world, threat.eyePos(new THREE.Vector3()), a.eyePos(new THREE.Vector3()));
+  if (threatSeesMe) { b.spottedAt = now; b.freezeUntil = now + 1.6; }
 
   if (b.state === 'flee') {
-    // Quiet relocate = crouch-walk in shadow; urgent flee = sprint.
-    const urgent = !b.quietRelocate || recentlyHurt || threatDist < 10;
+    // Quiet relocate = slow walk, preferring shadow: if the direct
+    // line crosses bright light and nobody is watching, slow down
+    // and hug the dark side. Urgent flee = sprint for cover.
+    const urgent = !b.quietRelocate || recentlyHurt || threatDist < 11;
+    if (!urgent && threatLooking) {
+      botStop(a); // caught mid-move in their view: freeze, don't run
+      a.input.aim = false;
+      return;
+    }
     const d = botNavigate(a, b.hideSpot, dt, urgent);
     a.input.aim = false;
-    a.input.crouch = !urgent || d < 2.2;
-    if (d < 1.4) {
+    if (!urgent) {
+      const lit = litAmount(world, a.pos);
+      a.input.speedScale = lit > 0.55 ? 0.85 : 0.55; // hurry through light, creep in shadow
+    }
+    if (d < 1.3) {
       botStop(a);
       b.state = 'hidden';
       b.quietRelocate = false;
@@ -1736,44 +2305,51 @@ function botThink(a: Actor, dt: number, now: number) {
     }
     return;
   }
-  // Shot/hurt or a seeker right on top of them: sprint to a far scored spot.
-  if (threat && (recentlyHurt || threatDist < 7.5)) {
+  // Hurt, or a seeker right on top of them: sprint to a far spot.
+  if (threat && (recentlyHurt || threatDist < 8)) {
     relocateHider(a, threat, now, false);
     return;
   }
-  // Seeker near or looking their way: freeze crouched, no aiming
-  // (aiming = scope glint = spotted). Movement is what gets hiders caught.
-  if (threat && (threatDist < 19 || threatLooking)) {
+  // Watched: freeze standing still behind cover, no aiming (glint =
+  // spotted). Movement is what gets hiders caught.
+  if (threat && (threatLooking || threatDist < 17 || now < b.freezeUntil)) {
     botStop(a);
     a.input.aim = false;
-    a.input.crouch = true;
-    // Fight back only when cornered, close, and the peek timer allows —
-    // one shot, then slip away to a new spot.
+    // Face the threat so a cornered fight-back is instant.
+    if (threatDist < 30) {
+      a.input.yaw = turnToward(a.input.yaw, Math.atan2(threat.pos.x - a.pos.x, threat.pos.z - a.pos.z), dt * 2.2);
+    }
+    // Fight back only when cornered, close, and the peek timer allows:
+    // one shot, then slip away while they react.
     if (threatDist < 15 && botCanSee(a, threat, now) && now >= b.peekAt && now >= b.aimUntil) {
+      if (b.shotsFired === 0) b.reactAt = Math.min(b.reactAt || now + 0.3, now + 0.3);
       botAimAndShoot(a, threat, dt, now);
       if (a.input.fire) {
         b.peekAt = now + 9 + Math.random() * 8;
+        b.shotsFired = 0;
         relocateHider(a, threat, now, threatDist > 10);
       }
     }
     return;
   }
-  // Shot at recently (heard nearby fire) or spot gone stale: relocate
-  // quietly while no seeker is watching.
-  const heardShots = now - b.lastSeenAt < 1.2 && b.lastSeenPos.distanceTo(a.pos) < 26;
-  if ((heardShots && !threatSeesMe) || (now >= b.nextRelocateAt && b.nextRelocateAt > 0 && threatDist > 30)) {
+  // Spotted earlier but the seeker looked away, shots landed nearby,
+  // or the spot went stale: relocate quietly while unwatched.
+  const heardShots = now - b.lastSeenAt < 1.4 && b.lastSeenPos.distanceTo(a.pos) < 27;
+  const wasSpotted = now - b.spottedAt < 7 && now - b.spottedAt > 1.8;
+  if ((heardShots && !threatSeesMe) || wasSpotted
+    || (now >= b.nextRelocateAt && b.nextRelocateAt > 0 && threatDist > 32)) {
     relocateHider(a, threat, now, true);
+    b.spottedAt = -99;
     return;
   }
-  // Stay hidden: crouched, still, slow watch sweep. No glint.
+  // Stay hidden: standing still, slow watch sweep. No glint, no wander.
   botStop(a);
   a.input.aim = false;
-  a.input.crouch = true;
-  a.input.yaw += Math.sin(now * 0.32 + a.pos.z) * dt * 0.22;
-  if (a.pos.distanceTo(b.hideSpot) > 2.5) {
-    const d = botNavigate(a, b.hideSpot, dt, false);
-    a.input.crouch = d < 2.4;
-    if (d < 1.4) b.state = 'hidden';
+  a.input.yaw += Math.sin(now * 0.3 + a.pos.z) * dt * 0.2;
+  a.input.pitch *= 0.95;
+  if (a.pos.distanceTo(b.hideSpot) > 2.6 && threatDist > 24) {
+    botNavigate(a, b.hideSpot, dt, false);
+    a.input.speedScale = 0.6;
   }
 }
 
@@ -1781,18 +2357,16 @@ function botThink(a: Actor, dt: number, now: number) {
 const keys = new Set<string>();
 const look = { yaw: Math.PI, pitch: 0 };
 let aiming = false;
-let crouchToggle = false;
-let jumpQueued = false;
 let guestInputAt = 0;
-let guestPendingJump = false;
 let lastDryClick = 0;
 let predictedShotAt = -99;
 const joy = { x: 0, y: 0, active: false };
 
 addEventListener('keydown', (e) => {
   keys.add(e.code);
-  if (e.code === 'Space') { jumpQueued = true; e.preventDefault(); }
-  if (e.code === 'KeyC') crouchToggle = !crouchToggle;
+  // Space / C do nothing: no jump, no crouch in Mini Snipers.
+  if (e.code === 'Space') e.preventDefault(); // just stop page scroll
+  if (e.code === 'KeyQ') requestLocalAbility();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 
@@ -1823,7 +2397,13 @@ document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // touch: joystick + look drag + buttons
 function setupTouch() {
-  if (!isTouch) return;
+  // Spectate arrows work for touch + mouse.
+  document.getElementById('specPrev')?.addEventListener('click', () => cycleSpectate(-1));
+  document.getElementById('specNext')?.addEventListener('click', () => cycleSpectate(1));
+  if (!isTouch) {
+    document.getElementById('btnAbility')?.addEventListener('click', () => requestLocalAbility());
+    return;
+  }
   const base = $('joyBase'), knob = $('joyKnob');
   let joyId: number | null = null;
   let lookId: number | null = null;
@@ -1876,8 +2456,13 @@ function setupTouch() {
     aiming = !aiming;
     $('btnAim').classList.toggle('on', aiming);
   });
-  bindBtn('btnJump', () => { jumpQueued = true; });
-  bindBtn('btnCrouch', () => { crouchToggle = !crouchToggle; });
+  // ABILITY button (seekers only; visibility in updateAbilityButton).
+  // No jump/crouch buttons exist any more.
+  const abilityBtn = document.getElementById('btnAbility');
+  if (abilityBtn) {
+    abilityBtn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); requestLocalAbility(); }, { passive: false });
+    abilityBtn.addEventListener('click', (e) => { e.preventDefault(); requestLocalAbility(); });
+  }
 }
 
 function currentLocalInput(fire = false): InputState {
@@ -1888,13 +2473,7 @@ function currentLocalInput(fire = false): InputState {
   if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
   if (joy.active) { mx = joy.x; mz = -joy.y; }
   const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || (joy.active && Math.hypot(joy.x, joy.y) > 0.92);
-  const inp: InputState = {
-    mx, mz, yaw: look.yaw, pitch: look.pitch,
-    aim: aiming, fire, jump: jumpQueued,
-    crouch: crouchToggle || keys.has('ControlLeft'), sprint,
-  };
-  jumpQueued = false;
-  return inp;
+  return { mx, mz, yaw: look.yaw, pitch: look.pitch, aim: aiming, fire, sprint, speedScale: 1 };
 }
 function readLocalInput(): InputState {
   return currentLocalInput(false);
@@ -1916,7 +2495,6 @@ function requestLocalFire(): boolean {
   // ray is the crosshair/reticle ray right now, not last frame's.
   me.yaw = look.yaw;
   me.pitch = THREE.MathUtils.clamp(look.pitch, -1.25, 1.25);
-  me.crouching = crouchToggle || keys.has('ControlLeft');
   me.aiming = aiming && (game.phase === 'hunt' || game.phase === 'hide');
   if (game.phase === 'hide' && me.role !== 'seeker') {
     centerMsg('Guns unlock at night. Keep hiding.', 1400);
@@ -1974,6 +2552,44 @@ function updateCamera(dt: number) {
     camera.lookAt(0, 2, 0);
     if (Math.abs(camera.fov - 58) > 0.1) { camera.fov = 58; camera.updateProjectionMatrix(); }
     return;
+  }
+  // Kill cam: ride the killer's shot in slow motion to your character.
+  if (killCam.active && killCam.info) {
+    const t = Math.min(1, (nowS() - killCam.startedAt) / KILLCAM_SECS);
+    if (t >= 1) endKillCam();
+    else {
+      const info = killCam.info;
+      const ease = t * t * (3 - 2 * t);
+      const shotPos = info.origin.clone().lerp(info.end, ease * 0.92);
+      const side = new THREE.Vector3(-(info.end.z - info.origin.z), 0, info.end.x - info.origin.x).normalize();
+      camera.position.copy(shotPos).addScaledVector(side, 1.6 * (1 - ease * 0.5));
+      camera.position.y += 0.7;
+      camera.lookAt(info.victimPos.x, info.victimPos.y + 1.1, info.victimPos.z);
+      if (Math.abs(camera.fov - 46) > 0.1) { camera.fov = 46; camera.updateProjectionMatrix(); }
+      return;
+    }
+  }
+  // Spectate: follow a living player from behind their shoulder.
+  if (!me.alive && (game.phase === 'hunt' || game.phase === 'hide')) {
+    if (spectateEl.style.display !== 'block') beginSpectate();
+    let target = game.actors.find(a => a.id === spectateId && a.alive);
+    if (!target) { beginSpectate(); target = game.actors.find(a => a.id === spectateId && a.alive); }
+    if (target) {
+      const head = target.eyePos(new THREE.Vector3());
+      const back = new THREE.Vector3(Math.sin(target.yaw), 0, Math.cos(target.yaw));
+      const desired = head.clone().addScaledVector(back, -5.2);
+      desired.y = head.y + 1.9 - target.pitch * 2;
+      const toCam = new THREE.Vector3().subVectors(desired, head);
+      const camDist = toCam.length();
+      const hit = raycastWorld(world, head, toCam.clone().normalize(), camDist);
+      if (hit < camDist) desired.copy(head).addScaledVector(toCam.normalize(), Math.max(0.6, hit - 0.3));
+      camera.position.lerp(desired, Math.min(1, dt * 14));
+      const aim = aimDirection(target.yaw, target.pitch);
+      camera.lookAt(head.x + aim.x * 24, head.y + aim.y * 24, head.z + aim.z * 24);
+      if (Math.abs(camera.fov - 62) > 0.1) { camera.fov = 62; camera.updateProjectionMatrix(); }
+      setScoped(false);
+      return;
+    }
   }
   // Landscape FOV: wider screens get a slightly wider view.
   const baseFov = innerWidth / innerHeight > 1.6 ? 68 : 62;
@@ -2115,11 +2731,12 @@ function updateHUD() {
   const mm = Math.floor(left / 60), ss = Math.floor(left % 60);
   $('timer').textContent = `${mm}:${ss.toString().padStart(2, '0')}`;
   $('phaseLabel').textContent = game.phase === 'hide' ? 'HIDE' : game.phase === 'hunt' ? 'HUNT' : 'END';
-  $('modeLabel').textContent = modeById(game.mode).name;
+  $('modeLabel').textContent = 'Night Hunt';
+  updateAbilityButton();
   const hAlive = game.actors.filter(a => a.role === 'hider' && a.alive).length;
   const sAlive = game.actors.filter(a => a.role === 'seeker' && a.alive).length;
   $('aliveLabel').innerHTML = `<span><span class="aliveDot h"></span>${hAlive}</span><span><span class="aliveDot s"></span>${sAlive}</span>`;
-  const maxHp = maxHpForMode(game.mode);
+  const maxHp = maxHpForMode(ACTIVE_MODE);
   const hpPct = Math.max(0, (me.hp / maxHp) * 100);
   $('hpBar').style.width = `${hpPct}%`;
   $('hpBar').style.background = hpPct > 45 ? 'linear-gradient(90deg,#3ddc84,#a6f750)' : 'linear-gradient(90deg,#ff5964,#ffb340)';
@@ -2153,8 +2770,10 @@ function showGameUI() {
   const me = localActor();
   if (me) { look.yaw = me.yaw; look.pitch = 0; }
   updateCoinLabels();
+  updateAbilityButton();
 }
 function showMenu() {
+  hideKillCamSpectate();
   game.phase = 'menu';
   for (const a of game.actors) a.dispose();
   game.actors = [];
@@ -2168,15 +2787,14 @@ function showMenu() {
   updateCoinLabels();
 }
 function showResults(winner: Role) {
+  hideKillCamSpectate();
   setScoped(false);
   const me = localActor();
   const won = me && me.role === winner;
   $('resultTitle').textContent = won ? 'YOU WIN' : 'GOOD GAME';
-  const sub = game.mode === 'infected'
-    ? (winner === 'hider' ? 'A hider survived the infection till sunrise.' : 'The infection took every hider.')
-    : winner === 'hider' ? 'The hiders survived till sunrise.' : 'The seekers found everyone.';
+  const sub = winner === 'hider' ? 'The hiders survived till sunrise.' : 'The seekers found everyone.';
   $('resultLines').innerHTML =
-    `<div class="r sub"><span>${modeById(game.mode).name} — ${sub}</span></div>` +
+    `<div class="r sub"><span>Night Hunt — ${sub}</span></div>` +
     game.coinLines.map(([label, v]) => `<div class="r"><span>${label}</span><b>+${v}</b></div>`).join('');
   $('resultCoins').innerHTML = `${COIN_SVG}<span>+${game.coinTotal}</span>`;
   setTimeout(() => {
@@ -2574,23 +3192,24 @@ const MODE_ICONS: Record<GameMode, string> = {
 };
 
 function renderModePicker() {
-  const row = $('modeRow');
-  row.innerHTML = '';
-  for (const m of MODES) {
-    const btn = document.createElement('button');
-    btn.className = 'modeCard ' + m.id + (game.mode === m.id ? ' sel' : '');
-    btn.setAttribute('role', 'radio');
-    btn.setAttribute('aria-checked', game.mode === m.id ? 'true' : 'false');
-    btn.innerHTML = `${MODE_ICONS[m.id]}<b>${m.name}</b><small>${m.tagline}</small>`;
-    btn.onclick = () => {
-      game.mode = m.id;
-      sfx.click();
-      renderModePicker();
-      if (mode === 'host') broadcastLobby();
-    };
-    row.appendChild(btn);
+  // ONE mode: Night Hunt. The home screen shows only this card;
+  // One Shot / Infected are dormant and unpickable.
+  game.mode = forceMode(game.mode);
+  const row = document.getElementById('modeRow');
+  if (row) {
+    row.innerHTML = '';
+    for (const m of PLAYABLE_MODES) {
+      const btn = document.createElement('button');
+      btn.className = 'modeCard ' + m.id + ' sel';
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', 'true');
+      btn.innerHTML = `${MODE_ICONS[m.id]}<b>${m.name}</b><small>Hide by day. Hunt by night.</small>`;
+      btn.onclick = () => { game.mode = ACTIVE_MODE; sfx.click(); };
+      row.appendChild(btn);
+    }
   }
-  $('modeDesc').textContent = modeById(game.mode).desc;
+  const desc = document.getElementById('modeDesc');
+  if (desc) desc.textContent = 'Hide by day. Hunt by night.';
 }
 
 // ============================== Role spinner reveal ==============================
@@ -2610,7 +3229,7 @@ function showRoleSpinner(final: Role, onDone: () => void) {
   const overlay = $('roleSpin');
   const win = $('roleSpinWindow');
   const txt = $('roleSpinText');
-  $('roleSpinMode').textContent = modeById(game.mode).name.toUpperCase() + ' • ' + mapById(currentMap).name.toUpperCase();
+  $('roleSpinMode').textContent = 'NIGHT HUNT'; // mode only — one city map, no map roll to announce
   $('roleSpinHint').textContent = 'Spinning…';
   win.classList.remove('lockedHider', 'lockedSeeker');
   overlay.classList.remove('hidden');
@@ -2683,7 +3302,7 @@ function lobbyPlayers(): { id: string; name: string; tag: string; tagClass: stri
 
 function refreshLobby() {
   $('roomCodeLabel').textContent = net.code || '-----';
-  $('lobbyModeVal').textContent = modeById(game.mode).name;
+  const lmv = document.getElementById('lobbyModeVal'); if (lmv) lmv.textContent = 'Night Hunt';
   const players = lobbyPlayers();
   const slots = $('lobbySlots');
   slots.innerHTML = '';
@@ -2723,7 +3342,7 @@ function broadcastLobby() {
   if (mode !== 'host') return;
   net.broadcast({
     t: 'lobbyState',
-    gameMode: game.mode,
+    gameMode: ACTIVE_MODE,
     players: lobbyPlayers().map(p => ({ id: p.id, name: p.id === game.localId ? 'Host' : p.name, ready: p.ready })),
   });
 }
@@ -2930,15 +3549,9 @@ function wireUI() {
     if (mode === 'host') broadcastLobby();
     else net.send('host', { t: 'ready', ready: myReady });
   };
-  $('lobbyModeBtn').onclick = () => {
-    if (mode !== 'host') { centerMsg('The host picks the mode.', 1800); return; }
-    const i = MODES.findIndex(m => m.id === game.mode);
-    game.mode = MODES[(i + 1) % MODES.length].id;
-    sfx.click();
-    renderModePicker();
-    refreshLobby();
-    broadcastLobby();
-  };
+  // Lobby mode is static Night Hunt — no cycling.
+  const lobbyModeBtn = document.getElementById('lobbyModeBtn');
+  if (lobbyModeBtn) lobbyModeBtn.onclick = () => { game.mode = ACTIVE_MODE; sfx.click(); };
   $('btnCopyCode').onclick = async () => {
     sfx.click();
     try {
@@ -3003,8 +3616,12 @@ function wireNet() {
         const a = game.actors.find(x => x.id === fromId);
         if (a) {
           const wasFire = a.input.fire;
-          a.input = { ...msg.input, fire: wasFire || msg.input.fire };
+          a.input = cleanInput(msg.input);
+          a.input.fire = wasFire || a.input.fire;
         }
+      } else if (msg.t === 'ability') {
+        const a = game.actors.find(x => x.id === fromId);
+        if (a) activateAbility(a, nowS());
       } else if (msg.t === 'again') {
         if (game.phase === 'end') startRound();
       }
@@ -3012,12 +3629,15 @@ function wireNet() {
     }
     // guest receiving
     if (msg.t === 'lobbyState') {
-      if (msg.gameMode) game.mode = msg.gameMode;
+      game.mode = forceMode(msg.gameMode);
       if (Array.isArray(msg.players)) guestLobbyPlayers = msg.players;
       if (game.phase === 'lobby') refreshLobby();
     } else if (msg.t === 'start') {
-      if (msg.gameMode) game.mode = msg.gameMode;
-      if (msg.map) rebuildWorld(msg.map);
+      game.mode = forceMode(msg.gameMode);
+      game.weather = weatherById(msg.weather).id;
+      hideKillCamSpectate();
+      rebuildWorld(CITY_MAP);
+      applyWeather();
       resetRangeDrop();
       buildGuestRoster(msg.roster);
       game.phase = 'hide';
@@ -3029,10 +3649,15 @@ function wireNet() {
       hideAllScreens();
       showRoleSpinner(me?.role ?? 'hider', () => {
         showGameUI();
-        centerMsg(me?.role === 'seeker' ? 'TARGET RANGE: shoot targets for bonus coins.' : 'RUN AND HIDE. 35 seconds.', 4200);
+        const wlabel = weatherById(game.weather).label;
+        centerMsg((me?.role === 'seeker'
+          ? 'TARGET RANGE: shoot targets for bonus coins. Mystery ability unlocks at night.'
+          : `RUN AND HIDE. ${HIDE_TIME} seconds.`) + (wlabel ? ` ${wlabel} coming.` : ''), 4200);
+        updateAbilityButton();
       });
     } else if (msg.t === 'state') {
-      if (msg.phase === 'hunt' && game.phase !== 'hunt') beginRangeDrop();
+      if (msg.weather && msg.weather !== game.weather) { game.weather = weatherById(msg.weather).id; applyWeather(); }
+      if (msg.phase === 'hunt' && game.phase !== 'hunt') { beginRangeDrop(); game.huntStartedAt = nowS(); }
       game.phase = msg.phase;
       game.phaseEndsAt = nowS() + msg.endsIn;
       game.nightT = msg.nightT;
@@ -3046,7 +3671,12 @@ function wireNet() {
         if (s.role && a.role !== s.role) a.setRole(s.role);
         if (a.alive && !s.alive) spawnBurst(a.eyePos(new THREE.Vector3()), 0xffd23f, 26, 4.2);
         a.alive = s.alive;
-        a.aiming = s.aim; a.crouching = s.crouch; a.moving = s.move; a.sprinting = s.sprint;
+        a.aiming = s.aim; a.moving = s.move; a.sprinting = s.sprint;
+        a.speedNow = Number.isFinite(s.speed) ? s.speed : a.speedNow;
+        if (s.ab && isAbilityId(s.ab)) {
+          a.ability = s.ab; a.abilityUsed = true;
+          a.abilityUntil = nowS() + (Number.isFinite(s.abLeft) ? s.abLeft : 0);
+        }
         if (a.isLocal) a.nextShotAt = Math.max(a.nextShotAt, 0); // reload bar handled locally on fire
       }
     } else if (msg.t === 'phase') {
@@ -3054,13 +3684,14 @@ function wireNet() {
         game.phase = 'hunt';
         game.phaseEndsAt = nowS() + msg.endsIn;
         beginRangeDrop(); // walls drop here too, same moment as host
-        banner('NIGHT FALLS');
-        centerMsg(game.mode === 'infected'
-          ? 'Seekers released. Do not get infected.'
-          : game.mode === 'oneshot'
-            ? 'Seekers released. One hit eliminates.'
-            : 'Seekers released. Hiders, fight back.', 3600);
+        if (msg.weather) { game.weather = weatherById(msg.weather).id; applyWeather(); }
+        game.huntStartedAt = nowS();
+        banner(weatherById(game.weather).label || 'NIGHT FALLS');
+        centerMsg('Seekers released. Hiders, fight back.'
+          + (localActor()?.role === 'seeker' ? ' Tap ABILITY to fire your mystery ability.' : ''), 3600);
         sfx.night();
+        if (game.weather === 'rain') setTimeout(() => sfx.thunder(), 900);
+        updateAbilityButton();
       }
     } else if (msg.t === 'shot') {
       const shooter = game.actors.find(x => x.id === msg.from);
@@ -3081,6 +3712,29 @@ function wireNet() {
           spawnBurst(v.eyePos(new THREE.Vector3()), 0x7CFC00, 30, 4.6);
         } else if (v && msg.killed) killFeed(`${shooter?.name || '?'} eliminated ${v.name}`);
       }
+    } else if (msg.t === 'abilityUsed') {
+      const a = game.actors.find(x => x.id === msg.id);
+      if (a && isAbilityId(msg.ability)) {
+        a.abilityUntil = nowS() + (Number.isFinite(msg.left) ? msg.left : 0);
+        applyAbilityEffect(a, msg.ability, nowS(), true);
+      }
+    } else if (msg.t === 'decoyFx') {
+      spawnTracer(new THREE.Vector3(msg.x, msg.y, msg.z), new THREE.Vector3(msg.tx, msg.ty, msg.tz), 0xb06bff);
+      spawnBurst(new THREE.Vector3(msg.x, msg.y, msg.z), 0xfff6b0, 14, 2.4);
+      const me = localActor();
+      if (me) {
+        const spot = new THREE.Vector3(msg.x, msg.y, msg.z);
+        const to = new THREE.Vector3().subVectors(spot, me.pos);
+        sfx.farShoot(to.length(), Math.sin(angleDiff(Math.atan2(to.x, to.z), look.yaw)) * -0.85);
+      }
+    } else if (msg.t === 'killcam') {
+      const me = localActor();
+      startKillCam({
+        killerId: msg.killerId, killerName: msg.killerName || 'Someone', gunName: msg.gunName || '',
+        origin: new THREE.Vector3(msg.ox, msg.oy, msg.oz),
+        end: new THREE.Vector3(msg.tx, msg.ty, msg.tz),
+        victimPos: me ? me.pos.clone() : new THREE.Vector3(msg.tx, 0, msg.tz),
+      });
     } else if (msg.t === 'hitconfirm') {
       showHitmarker(msg.killed);
       msg.killed ? sfx.kill() : sfx.hit();
@@ -3130,7 +3784,8 @@ function buildGuestRoster(roster: any[]) {
     a.pos.set(r.x, 0, r.z);
     a.netPos.copy(a.pos);
     a.yaw = r.yaw; a.netYaw = r.yaw;
-    a.hp = maxHpForMode(game.mode); a.alive = true;
+    a.hp = maxHpForMode(ACTIVE_MODE); a.alive = true;
+    a.abilityUsed = !!r.abilityUsed; a.ability = null; a.abilityUntil = 0;
     game.actors.push(a);
   });
 }
@@ -3156,10 +3811,10 @@ function loop() {
         const grounded = a.pos.y <= groundHeightAt(world, a.pos.x, a.pos.z) + 0.05;
         if (!grounded) continue;
         const stride = a.sprinting ? 3.4 : 2.6;
-        (a as any)._stepAcc = ((a as any)._stepAcc || 0) + dt * (a.sprinting ? 7.4 : 4.9);
+        (a as any)._stepAcc = ((a as any)._stepAcc || 0) + dt * Math.max(1, a.speedNow);
         if ((a as any)._stepAcc > stride) {
           (a as any)._stepAcc = 0;
-          if (a.isLocal) sfx.footstep(a.crouching ? 0.025 : 0.065);
+          if (a.isLocal) sfx.footstep(a.sprinting ? 0.08 : 0.055);
           else if (meA) {
             const d = meA.pos.distanceTo(a.pos);
             if (d < 17) {
@@ -3177,10 +3832,7 @@ function loop() {
     if (mode === 'guest') {
       // send input, predict own movement lightly, interpolate everyone
       const inp = readLocalInput();
-      // Fire is sent instantly on press (requestLocalFire); only the
-      // jump edge needs preserving between 20Hz sends.
-      inp.jump = inp.jump || guestPendingJump;
-      guestPendingJump = inp.jump;
+      // Fire + ability are sent instantly on press; movement at 20Hz.
       if (me) {
         me.input = inp;
         me.yaw = inp.yaw; me.pitch = inp.pitch;
@@ -3188,7 +3840,6 @@ function loop() {
       if (now - guestInputAt > 1 / 20) {
         guestInputAt = now;
         net.send('host', { t: 'input', input: inp });
-        guestPendingJump = false;
       }
       for (const a of game.actors) {
         const k = a.isLocal ? Math.min(1, dt * 10) : Math.min(1, dt * 12);
@@ -3210,12 +3861,29 @@ function loop() {
     }
     for (const a of game.actors) a.updateVisual(dt, now, game.nightT, me);
     updateHUD();
+    // SONAR STEPS: rings + pings at moving hiders for its owner.
+    if (me && me.alive && me.role === 'seeker' && me.ability === 'sonar'
+      && abilityActive(me.abilityState, now) && now >= me.sonarPingAt) {
+      me.sonarPingAt = now + 0.85;
+      for (const h of game.actors) {
+        if (h.role !== 'hider' || !h.alive || !h.moving) continue;
+        spawnShockwave(h.pos, 0x22d3ee);
+        const to = new THREE.Vector3().subVectors(h.pos, me.pos);
+        sfx.sonarPing(Math.sin(angleDiff(Math.atan2(to.x, to.z), look.yaw)) * -0.8);
+      }
+    }
+    // Low-HP heartbeat.
+    if (me && me.alive && me.hp <= 30 && game.phase === 'hunt' && now - ((me as any)._heartAt || 0) > 1.1) {
+      (me as any)._heartAt = now;
+      sfx.heartbeat();
+    }
   } else {
     // menu backdrop: slow day-night shimmer
     game.nightT = 0.04 + 0.03 * Math.sin(now * 0.11); // menu backdrop stays bright day
   }
   world.setNight(game.nightT);
   world.update(now, dt);
+  updateRain(dt);
   updateRangeDrop(now);
   updateRangeTargets();
   updateRangeHud();
@@ -3229,9 +3897,13 @@ function loop() {
 // ============================== Boot ==============================
 (async () => {
   try {
+    applyViewport(); // correct 844x390 landscape sizing before first frame
     await loadAllModels();
-    world = buildWorld(scene, currentMap);
+    world = buildWorld(scene, CITY_MAP);
+    currentMap = CITY_MAP;
     applySettings();
+    applyWeather();
+    applyViewport();
     wireUI();
     wireNet();
     setupTouch();
@@ -3246,7 +3918,12 @@ function loop() {
 
 // Debug/testing hooks (harmless in production)
 (window as any).__ms = {
-  game, save, settings, startRound, net, showRoleSpinner, rebuildWorld, setMode: (m: GameMode) => { game.mode = m; renderModePicker(); },
+  game, save, settings, startRound, net, showRoleSpinner, rebuildWorld, setMode: (_m: GameMode) => { game.mode = forceMode(_m); renderModePicker(); return game.mode; },
+  weather: () => game.weather, setWeather: (w: Weather) => { game.weather = weatherById(w).id; applyWeather(); return game.weather; },
+  ability: () => { const me = localActor(); return me ? { role: me.role, used: me.abilityUsed, active: abilityActive(me.abilityState, nowS()) } : null; },
+  useAbility: () => requestLocalAbility(),
+  killCam: () => ({ active: killCam.active, spectateId }),
+  cycleSpectate,
   look, localActor, setAiming: (v: boolean) => { aiming = v; }, fire: () => requestLocalFire(),
   lastShot: () => lastShot,
   rangeTarget: (i: number) => rangeTargetPose(i, hideElapsed()),
@@ -3277,7 +3954,8 @@ function loop() {
     moving: a.moving, anim: a.curLower || a.curAnim, bot: a.isBot, state: a.bot.state,
     torsoX: a.torsoBone ? +a.torsoBone.rotation.x.toFixed(4) : null,
     groupYaw: +a.group.rotation.y.toFixed(3),
-    crouching: a.crouching, aiming: a.aiming,
+    crouching: false, jumping: false, aiming: a.aiming, speed: +a.speedNow.toFixed(2),
+    abilityUsed: a.abilityUsed, ability: a.abilityUsed ? a.ability : null,
     hideSpot: [+a.bot.hideSpot.x.toFixed(1), +a.bot.hideSpot.y.toFixed(1), +a.bot.hideSpot.z.toFixed(1)],
     hideScore: a.bot.hideScore,
   })),

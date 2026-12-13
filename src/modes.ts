@@ -17,7 +17,7 @@ export const MODES: ModeDef[] = [
     name: 'Night Hunt',
     tagline: 'The classic',
     desc: 'Hide by day, hunt by night. Hiders have snipers too — survive till sunrise or take everyone out.',
-    huntTime: 210,
+    huntTime: 240, // bigger city sweep (maps CITY_TIMERS)
   },
   {
     id: 'oneshot',
@@ -37,6 +37,17 @@ export const MODES: ModeDef[] = [
 
 export function modeById(id: string): ModeDef {
   return MODES.find(m => m.id === id) || MODES[0];
+}
+
+// Dawud's order: ONE mode. Night Hunt is the only playable mode —
+// One Shot / Infected Night defs stay dormant (unpickable) so old
+// saves / net messages naming them harmlessly land on Night Hunt.
+export const ACTIVE_MODE: GameMode = 'nighthunt';
+export const PLAYABLE_MODES: ModeDef[] = MODES.filter(m => m.id === ACTIVE_MODE);
+
+/** Force any requested mode (picker, lobby, net, debug) to Night Hunt. */
+export function forceMode(_id?: string | null): GameMode {
+  return ACTIVE_MODE;
 }
 
 /** Max HP for a round in this mode. */

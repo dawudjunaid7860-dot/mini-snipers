@@ -45,11 +45,12 @@ export function scoreHideSpot(
 ): HideSpotScore {
   const roof = spot.y > 1.5;
   const lit = litAmount(world, spot);
-  const darkness = 30 * (1 - lit) - (lit > 0.55 ? 15 : 0);
+  const darkness = 34 * (1 - lit) - (lit > 0.4 ? 18 : 0) - (lit > 0.7 ? 14 : 0);
 
-  // Cover + escape from the same ring of sightline probes at crouch
-  // eye height: blocked close = cover, clear far = an escape route.
-  const eye = new THREE.Vector3(spot.x, spot.y + 1.05, spot.z);
+  // Cover + escape from the same ring of sightline probes at STANDING
+  // eye height (no crouch in the game): blocked close = cover a standing
+  // hider can actually hide behind, clear far = an escape route.
+  const eye = new THREE.Vector3(spot.x, spot.y + 1.5, spot.z);
   let blocked = 0;
   let clear = 0;
   let coverPts = 0;
@@ -63,7 +64,7 @@ export function scoreHideSpot(
     }
     if (d > 5.5) clear++;
   }
-  let cover = Math.min(34, coverPts * 4.2);
+  let cover = Math.min(38, coverPts * 4.6);
   // Tall cover right beside the spot (crate/car/dumpster/parapet).
   let nearTall = 0;
   let insideCollider = false;
@@ -73,7 +74,7 @@ export function scoreHideSpot(
     const nz = Math.max(c.minZ, Math.min(spot.z, c.maxZ));
     const d = Math.hypot(spot.x - nx, spot.z - nz);
     if (d < 0.45 && c.h > spot.y + 0.9) insideCollider = true;
-    if (d < 2.3 && c.h >= spot.y + 1.05) nearTall++;
+    if (d < 2.3 && c.h >= spot.y + 1.45) nearTall++; // tall enough for a standing hider
   }
   cover += Math.min(10, nearTall * 3.5);
   if (roof) cover += 8; // parapet + height advantage
@@ -83,23 +84,28 @@ export function scoreHideSpot(
   const escape = Math.max(0, 12 * (1 - Math.abs(clear - 4) / 7));
 
   const spawnDist = spot.distanceTo(world.seekerSpawn);
-  let distance = Math.min(1, spawnDist / 95) * 18;
+  let distance = Math.min(1, spawnDist / 130) * 18;
   if (opts.threat) {
     distance += Math.min(1, spot.distanceTo(opts.threat) / 60) * 15;
   }
   if (opts.from) {
-    // Must actually reach it during the 30s hide phase (roof routes
+    // Must actually reach it during the 45s hide phase (roof routes
     // take longer than the straight line).
     const travel = spot.distanceTo(opts.from) + (roof ? 10 : 0);
-    if (travel > 58) distance -= (travel - 58) * 0.35;
+    if (travel > 78) distance -= (travel - 78) * 0.35;
   }
 
   let total = cover + darkness + distance + escape + (roof ? 6 : 0);
+  // Wide-open standing spots get found: few blocked sightlines is bad
+  // even in the dark, and a spot lit from a streetlight is worse.
+  if (blocked < 3) total -= (3 - blocked) * 7;
+  if (blocked >= 5 && blocked <= 11) total += 5; // cover on several sides, not boxed in
   // Standing in a road/avenue is a terrible spot even near a car.
   if (!roof) {
     const onRoad = Math.abs(spot.x) < 6 || Math.abs(spot.z) < 6
-      || Math.abs(Math.abs(spot.x) - 36) < 6 || Math.abs(Math.abs(spot.z) - 36) < 6;
-    if (onRoad) total -= 13;
+      || Math.abs(Math.abs(spot.x) - 36) < 6 || Math.abs(Math.abs(spot.z) - 36) < 6
+      || Math.abs(Math.abs(spot.x) - 72) < 6 || Math.abs(Math.abs(spot.z) - 72) < 6;
+    if (onRoad) total -= 20;
   }
   if (insideCollider) total -= 100;
 
@@ -133,13 +139,13 @@ export function pickHideSpot(world: World, opts: HidePickOptions = {}): HideSpot
     if (far.length >= 4) candidates = far;
   }
   if (opts.avoid && opts.avoid.length) {
-    for (const minSep of [11, 7, 4]) {
+    for (const minSep of [15, 10, 6]) {
       const spread = candidates.filter(c => opts.avoid!.every(a => c.spot.distanceTo(a) >= minSep));
       if (spread.length >= 4) { candidates = spread; break; }
     }
   }
   const best = candidates[0].total;
-  let tier = candidates.filter(c => c.total >= best - 11);
+  let tier = candidates.filter(c => c.total >= best - 9);
   if (tier.length > 14) tier = tier.slice(0, 14);
   if (tier.length < 4) tier = candidates.slice(0, Math.min(4, candidates.length));
   const floor = tier[tier.length - 1].total;
