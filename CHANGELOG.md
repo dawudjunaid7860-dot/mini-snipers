@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-12 — Giant Bedroom map (Tiny Snipers inspo), weather removed
+- Dawud's order: "Make our game more similar to this game on Roblox
+  like it's a room but we are mini people" (screenshot: Roblox
+  "[XMAS] Tiny Snipers"). The city is replaced by ONE giant kid's
+  bedroom: bed + blanket ramp + under-bed cave, bookshelf with giant
+  books and leaning-book ramps (3 shelf levels), desk + chair,
+  dresser, wardrobe, toy castle, stuffed bear, TV corner, backpack,
+  shoes, laundry basket, letter blocks, book fort, crayons, dice,
+  toy train/car/duck, purple star rug, posters, moving wall clock,
+  spinning ceiling fan, glow ceiling stars, window with day/sunset/
+  night sky. Hide 35s, hunt 210s (fair for the 120-unit room).
+- "No cat and no weather if we're doing this game like this": no cat;
+  weather fully removed (no fog/rain rounds, banner, roll or sync;
+  src/weather.ts deleted). Night is lamp + TV glow; ambience is fan
+  hum, clock tick and muffled house sounds.
+- Physics: colliders gained base height (y0) — walk/shoot under
+  mattress, shelf boards, desk; ground height is feet-Y-aware for
+  stacked shelves. Bots hide/sweep the furniture (under bed, shelf
+  pockets, castle...) and climb ramps to high ground.
+- Furniture is detailed procedural geometry + canvas textures
+  (external packs unreachable from the build env; see DESIGN.md).
+  City/suburban/roads/cars asset packs deleted (~3 MB lighter).
+  Target range is now a toy-block fort, same drop semantics.
+- Everything else unchanged: Night Hunt only, mystery seeker
+  abilities, kill cam, spectate, smart AI, instant fire, accurate
+  scope, landscape ChatGPT UI, coins/shop/customize.
+- Playtest fixes in the same build: AIM/FIRE/ABILITY buttons stay
+  visible + tappable while scoped (touch layer above scope overlay;
+  only HUD chrome fades), target-range backstop moved behind the
+  target discs so range shots register, window sky actually visible
+  (frame border instead of a solid backing box).
+
 ## 2026-12-12 — One mode, one bigger city, abilities, weather, kill cam, spectate, graphics
 - For now ONE mode (classic Night Hunt) and ONE map (bigger/better city,
   216x216m, landmarks, 8 ramp rooftops, 158 hide spots) at Dawud's

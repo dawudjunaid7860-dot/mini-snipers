@@ -1,11 +1,13 @@
 # Mini Snipers — Design
 
 ## Core loop
-Hide by day, hunt by night. 4 hiders vs 2 seekers in a bright Kenney city.
-Hiders get 45 seconds of sunshine to hide while seekers shoot at the
-target range. Night falls, streetlights and seeker flashlights turn on,
-and the hunt runs 4 minutes. Hiders have snipers too and can fight back. Hiders alive at
-sunrise win; seekers win by eliminating (or infecting) everyone.
+Hide by day, hunt by night. 4 hiders vs 2 seekers — mini people
+(~15 cm toys) in one GIANT kid's bedroom, Tiny-Snipers style (Dawud's
+order 2026-12-12, inspo: Roblox "[XMAS] Tiny Snipers"). Hiders get 35
+seconds of window daylight to hide while seekers shoot at the toy-block
+target range. Night falls, the lamps and TV turn on, and the hunt runs
+210 seconds. Hiders have snipers too and can fight back. Hiders alive
+at sunrise win; seekers win by eliminating (or infecting) everyone.
 
 Coins are earned win or lose (100 win / 40 loss, +25 per elimination or
 infection, +50 survive-till-sunrise), spent in the gun shop on 6 snipers
@@ -13,11 +15,12 @@ with better damage, reload, zoom, laser sights and skins. Save data
 (coins, owned/equipped gun, wins/games) lives in localStorage.
 
 ## Modes (src/modes.ts)
-**For now (2026-12-12, Dawud's order): Night Hunt only, one city map.**
-One Shot / Infected Night and the other maps are parked dormant, not
-deleted. Seekers get a random mystery one-use ability per round.
-Weather (clear/fog/rain) rolls per round. Death = kill cam, then
-spectate. No crouch, no jump.
+**For now (2026-12-12, Dawud's order): Night Hunt only, one giant
+bedroom map.** One Shot / Infected Night and the other maps are parked
+dormant, not deleted. Seekers get a random mystery one-use ability per
+round. NO weather (removed 2026-12-12 — "no weather if we're doing this
+game like this"; indoors it doesn't fit) and NO cat (same order).
+Death = kill cam, then spectate. No crouch, no jump.
 - **Night Hunt** — classic rules, 100 HP, health regen after 6s.
 - **One Shot** — everyone has 1 HP; any hit eliminates. No regen.
 - **Infected Night** — a seeker's hit converts the hider into a seeker
@@ -75,41 +78,71 @@ clock includes spinner time, so nobody loses hiding time.
 `spinRole` / `spinSequence` / `assignSeekers` in src/modes.ts stay
 unit-tested.
 
-## City (src/world.ts)
-120x120 play area (bounds 60) on an avenue grid: main cross plus avenues
-at x/z = ±36, sidewalk slabs per block, paired inner buildings with alleys,
-single tall outer towers. Buildings are Kenney City Kit models stretched
-vertically (heightScale) to 15–33 units with a bright pastel tint palette,
-without widening footprints. 46 hide spots (alleys, behind towers, cars,
-crates, trees), road-grid patrol points, 12 streetlights. Colliders are
-2D AABBs with height, so shots over fences/crates work and towers block
-line of sight. Rooftop garages (2026-12-12): four flat-roof garages with yellow-railed
-ramps, parapet cover and AC units — hide/snipe from the roof.
-Height-aware movement (`groundHeightAt`, platforms/ramps in world.ts,
-feet-Y-aware colliders); bots route via ramp waypoints (`botNavigate`)
-and rooftop hide spots are in the pool.
+## Giant Bedroom (src/world.ts)
+120x120 play area (bounds 60, ceiling 30) inside a kid's bedroom at
+mini scale: characters are 1.72 units, furniture is giant. Wood floor
++ purple star rug, star wallpaper, posters, wall clock (hands move),
+bunting, giant door, ceiling fan (spins, light dome), glow stars on
+the ceiling, hanging mobile over the bed, and a big north window with
+a shader sky (day blue / sunset orange / night stars + moon + rooftop
+silhouette) — sun streams through it by day, moonlight by night.
+
+Furniture = the map: bed with star blanket + pillows + plush bunny
+(blanket-drape ramp up, under-bed cave), nightstand + lamp, bookshelf
+with ~90 giant instanced books on 3 shelf platforms (leaning-book
+ramps between levels, gaps = hide pockets, toy rocket + globe),
+desk + chair (monitor, keyboard with instanced keys, mug, pencil cup,
+desk lamp; under-desk cave), wardrobe, dresser (plank ramp, rocket +
+globe on top), toy castle (4 towers, battlements, gate, keep, treasure
+chest), stuffed bear, TV corner (screen glows/flickers at night),
+backpack, giant shoes, laundry basket, storage boxes, and rug props:
+letter blocks, open-book fort, giant crayons/pencils, dice, toy train,
+toy car, rubber duck, ball. Seeker target range is a toy-block fort
+(same coordinates/semantics as before: backstop z=48.9, walls sink
+away at hunt start).
+
+Physics: colliders are AABBs with height AND optional base height
+(`y0`), so actors walk/shoot under the mattress, shelf boards and desk
+top, and stand on them. `groundHeightAt` is feet-Y-aware (stacked
+shelf boards share a footprint) with a 4.0 step-up (chair -> desk).
+Bots route via ramp waypoints (`botNavigate`, `world.roofAccess`:
+bed, shelves 1-3, desk, dresser, castle wall, window sill) and sweep
+scored hide spots (src/hide.ts: cover/darkness/distance/escape).
+
+Assets: characters + blasters are Kenney (CC0, kenney.nl). Furniture
+is detailed procedural geometry with canvas textures (wood grain, rug
+stars, wallpaper, blanket, book pages, castle stone, bear fur) and
+rounded edges — external furniture packs (Kenney Furniture Kit etc.)
+could not be fetched from the build environment (kenney.nl/GitHub API
+403) and no furniture models existed in the embedded packs, so the
+room is code-built like the guns (src/guns.ts). The old city/suburban/
+roads/cars asset packs (~3 MB) were deleted with the city map.
 
 ## Visuals
 - ACES filmic tone mapping, sRGB output, exposure 1.18, MSAA antialias,
   pixel ratio capped at 1.85 for phone FPS. No post-processing chain.
-- Gradient sky dome shader (vivid blue day, orange/purple sunset, deep
-  blue-purple night) with a sun glow tracking the directional sun.
-- Directional sun with 2048px PCF-soft shadows, hemisphere + ambient fill,
-  warm streetlight point lights with glow cones at night, seeker
-  flashlight spotlights, moon and stars.
-- Saturated palette: green grass, pastel sidewalks/buildings, colorful
-  park patches, bright tracers/muzzle bursts, clean character/gun
-  materials (roughness 0.62, sRGB colormaps, anisotropy).
-- Fog 78–215 for depth without hiding gameplay across the bigger city.
+- Window sky shader (vivid blue day, orange sunset, starry night with
+  moon + rooftop silhouette) seen through the north window; ceiling
+  glow stars fade in at night.
+- Directional sun through the window with 2048px PCF-soft shadows,
+  hemisphere + ambient fill, ceiling-fan dome light, warm lamp point
+  lights (nightstand/desk/floor) + TV glow at night, seeker flashlight
+  spotlights. A subtle additive light shaft sells the window sun.
+- Saturated toy palette: purple rug, colorful blocks/books/blanket,
+  bright tracers/muzzle bursts, clean character/gun materials
+  (roughness 0.62, sRGB colormaps, anisotropy).
+- Constant indoor depth fog 110–300 (no weather fog any more).
 - Small props don't cast shadows; main scene isn't rendered behind the
   home screen to save phone GPU.
 
 ## Bots
-Hider bots sprint to hide spots, crouch, peek and shoot back, flee when
-hurt. Seeker bots patrol roads/alleys, investigate gunshots, and spot
-targets faster under streetlights than in shadow (litAmount). Scope glint
-warns the player when an enemy is aiming at them. Bots work in all modes,
-including converted infected bots switching to hunting.
+Hider bots sprint to hide spots (under bed, shelf pockets, desk,
+castle), freeze while watched, relocate when spotted, and shoot back.
+Seeker bots sweep scored hide spots + patrol the room, investigate
+gunshots/glints, and spot targets faster in lamp light than in shadow
+(litAmount). Scope glint warns the player when an enemy is aiming at
+them. Bots work in all modes, including converted infected bots
+switching to hunting.
 
 ## Multiplayer
 PeerJS room codes (5 letters, no accounts), host-authoritative simulation,
@@ -117,13 +150,14 @@ PeerJS room codes (5 letters, no accounts), host-authoritative simulation,
 wait in the lobby until the next round.
 
 ## Performance notes
-Estimated a few hundred draw calls (roads, props, characters). Biggest
-phone risks: 12 streetlight point lights + up to 5 seeker flashlight
-spotlights at night in Infected, and the 2048 shadow map over the full
-city. Mitigations in place: capped pixel ratio, no post chain, small-prop
-shadows off, menu renders preview only. If a phone dips under ~45fps,
-first levers are shadow map 1024 and fewer lamp point lights (see
-BACKLOG).
+Estimated a few hundred draw calls (furniture, props, characters;
+books/keys/ceiling stars instanced). Biggest phone risks: 5 point
+lights at night (3 lamps + TV + ceiling) + seeker flashlight
+spotlights, and the 2048 shadow map over the full room. Mitigations
+in place: capped pixel ratio, no post chain, small-prop shadows off,
+quality tiers cut lamp lights + glow FX, menu renders preview only.
+If a phone dips under ~45fps, first levers are shadow map 1024 and
+fewer lamp point lights (see BACKLOG).
 
 ## Screens (landscape rebuild 2026-12-12, from Dawud's ChatGPT designs)
 Banner art is cropped from his design images (src/art-*-banner.jpg)
@@ -161,21 +195,13 @@ gun/skin (rendered once, cached as data URLs) — no placeholder art.
   coin/free victory animations played by winners at round end. Preview
   wears the selected tab item and holds the equipped gun in a two-hand
   pose; emote tab plays the selected animation.
-- **Maps** (`src/maps.ts`) — Sunny City / Forest Town / Desert Town are
-  palette + density variants of the same layout skeleton (building tints,
-  ground/patch colors, tree scale/count, house ratio, tower scale, sky
-  colors), so hide spots, bot nav, lights and colliders work identically.
-  No map picking (Dawud, 2026-12-12): the Map Selection screen and the
-  home/lobby map selectors are gone; every round rolls a random map
-  (`randomMapId`, unit-tested) in `startRound` — solo PLAY, PLAY AGAIN,
-  and host START alike. The host's roll rides in the start message so
-  every guest loads the identical map, and the role spinner header shows
-  mode + map name so players see what they got. World rebuilds when the
-  roll differs from the current map (`rebuildWorld` + `World.dispose`).
-  Snow Village / Beach Town / Moon Base joined the pool 2026-12-12
-  (snow mounds + ice, sea strip + umbrellas, craters + glowing crystals
-  + Earth in the sky; Moon Base gravity 0.42 = floaty jumps). All 6
-  maps roll randomly.
+- **Maps** (`src/maps.ts`) — ONE map: the Giant Bedroom
+  (`ROOM_MAP`, bounds 60, hide 35s / hunt 210s). No map picking, no
+  roll: `mapById` / `randomMapId` / `currentMap` always return the
+  room, so old ids in saves/net messages fall back safely. The city /
+  forest / desert / snow / beach / moon definitions stay as dormant
+  locked data only. (History: 6-map random pool earlier on
+  2026-12-12, replaced same day by Dawud's Tiny-Snipers order.)
 - **Spinner** — flips with quadratically growing intervals over 6s
   (27 flips, last ~5.2s), reveals at exactly 6s, 1s beat, round starts.
   No tap, no button. Simulation stays gated during the spin.
@@ -207,7 +233,8 @@ gun/skin (rendered once, cached as data URLs) — no placeholder art.
   hit/kill/hurt, scope whoosh, footsteps (local + nearby spatial),
   jump/land, UI tap/buy cha-ching/equip/error, spinner ticks rising in
   pitch + role reveal sting, hide/sunset/night stings, win/lose jingles,
-  coin payout counting, target-range dings + streak arpeggio, day birds
-  / night crickets + wind ambience, streetlight hum near lamps, menu
+  coin payout counting, target-range dings + streak arpeggio, room
+  ambience (ceiling-fan hum, wall-clock tick, muffled house creaks),
+  lamp hum near lamps, menu
   music loop (pad + bass + melody + hats) crossfading to a tense night
   pulse during the hunt. MUSIC/SOUND sliders govern all of it.

@@ -2,9 +2,12 @@
 
 ## Now
 - [ ] Parked at Dawud's order 2026-12-12 (do not re-enable unasked):
-  One Shot + Infected Night modes, 5 non-city maps / random map pool.
-  Code dormant. Current game: Night Hunt, one bigger city, seeker
-  mystery abilities, weather, kill cam, spectate, no crouch/jump.
+  One Shot + Infected Night modes, old city + 5 other maps / random map
+  pool. Code dormant. Current game: Night Hunt, ONE giant bedroom
+  (Tiny-Snipers style), seeker mystery abilities, kill cam, spectate,
+  no crouch/jump. Weather REMOVED and cat SKIPPED at his order
+  ("No cat and no weather if we're doing this game like this") — do
+  not re-add either unasked.
 - [ ] Phone playtest verdict from Dawud (fun? bot difficulty? FPS?)
   Landscape rebuild (2026-12-12) needs his phone check: rotate overlay,
   thumb reach on joystick/AIM/FIRE, banner art sizes.
