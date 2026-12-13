@@ -268,5 +268,48 @@ ok('drop amount monotonic', rangeDropAmount(0.25) < rangeDropAmount(0.5) && rang
   ok('relocate pick excludes current spot', fleePick.spot.distanceTo(hw.hideSpots[0]) > 3);
 }
 
+// collision: solid props/buildings block, thin fences don't tunnel,
+// ramps/roofs still work, ghost range walls release movement
+{
+  const cw: any = {
+    bounds: 84, colliders: [
+      { minX: 10, maxX: 20, minZ: -5, maxZ: 5, h: 12 },        // building
+      { minX: -0.1, maxX: 0.1, minZ: 10, maxZ: 14, h: 1.18 },  // thin fence
+      { minX: 30, maxX: 39, minZ: 30, maxZ: 37, h: 3.62 },     // garage body
+      { minX: 29.8, maxX: 30.15, minZ: 30, maxZ: 37, h: 4.12 },// parapet
+      { minX: -8.5, maxX: 8.5, minZ: 48.65, maxZ: 49.15, h: 0, ghost: true }, // dropped range
+    ],
+    platforms: [{ minX: 29.8, maxX: 39.2, minZ: 29.8, maxZ: 37.2, topY: 3.62 }],
+    ramps: [{ minX: 32.9, maxX: 36.1, minZ: 37, maxZ: 44.5, axis: 'z', y0: 3.62, y1: 0 }],
+    hideSpots: [], streetlights: [], seekerSpawn: new THREE.Vector3(0, 0, 55.5),
+  };
+  // walk east into the building for 3 simulated seconds: never enters
+  const p = new THREE.Vector3(5, 0, 0);
+  for (let i = 0; i < 180; i++) { p.x += 4.9 / 60; collideCircle(cw, p, 0.42, 0); }
+  ok('building blocks walking through x=' + p.x.toFixed(2), p.x <= 10 - 0.42 + 0.01 && p.x > 9);
+  // sprint at thin fence with sub-steps (stepActor logic): no tunneling
+  const f = new THREE.Vector3(-2, 0, 12);
+  for (let i = 0; i < 120; i++) {
+    const move = 7.4 / 60, steps = Math.max(1, Math.ceil(move / 0.16));
+    for (let sIdx = 0; sIdx < steps; sIdx++) { f.x += move / steps; collideCircle(cw, f, 0.42, 0); }
+  }
+  ok('thin fence blocks sprint (no tunnel) x=' + f.x.toFixed(2), f.x <= -0.1 - 0.42 + 0.01 && f.x > -1);
+  // ramp climbs to roof height; roof platform stands; parapet blocks at roof level
+  ok('ramp base ground 0', groundHeightAt(cw, 34.5, 44.5) < 0.1);
+  ok('ramp top ground = roof', Math.abs(groundHeightAt(cw, 34.5, 37.1) - 3.62) < 0.15);
+  ok('roof platform height', groundHeightAt(cw, 34.5, 33) === 3.62);
+  const rp = new THREE.Vector3(31.5, 3.62, 33);
+  for (let i = 0; i < 120; i++) { rp.x -= 4.9 / 60; collideCircle(cw, rp, 0.42, 3.62); }
+  ok('parapet blocks on roof x=' + rp.x.toFixed(2), rp.x >= 30.15 + 0.42 - 0.01);
+  // ghost (dropped) range wall does not block
+  const gp = new THREE.Vector3(0, 0, 47);
+  for (let i = 0; i < 120; i++) { gp.z += 4.9 / 60; collideCircle(cw, gp, 0.42, 0); }
+  ok('dropped range wall passable z=' + gp.z.toFixed(2), gp.z > 50);
+  // expanded bounds clamp
+  const bp = new THREE.Vector3(200, 0, -200);
+  collideCircle(cw, bp, 0.42, 0);
+  ok('bounds clamp at 84', bp.x === 84 - 0.42 && bp.z === -(84 - 0.42));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if(fail) process.exit(1);
