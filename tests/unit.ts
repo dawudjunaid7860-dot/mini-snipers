@@ -1,13 +1,12 @@
 declare const process: any;
 import { MODES, ACTIVE_MODE, PLAYABLE_MODES, forceMode, modeById, maxHpForMode, damageForMode, shouldInfect, winnerFor, spinRole, spinSequence, assignSeekers } from '../src/modes';
 import { ABILITIES, rollAbility, assignAbilities, newAbilityState, canUseAbility, useAbility, abilityActive, speedMultiplier, showsMarkers, shouldAiUseAbility } from '../src/abilities';
-import { rollWeather, weatherById, rainCount } from '../src/weather';
 import { collideCircle, raycastWorld, hasLOS, litAmount, groundHeightAt } from '../src/world';
 import { rangePoints, streakBonus, rangeTargetPose, RANGE_RADIUS, rangeDropAmount, rayDiscHit } from '../src/range';
 import { aimDirection, pointAlong, scopedCameraPosition, scopedLookTarget } from '../src/aim';
 import { scoreHideSpot, scoredHideSpots, pickHideSpot } from '../src/hide';
 import { parseSettings, DEFAULT_SETTINGS, graphicsPreset, cycleControls } from '../src/settings';
-import { MAPS, mapById, unlockedMaps, randomMapId } from '../src/maps';
+import { MAPS, mapById, unlockedMaps, randomMapId, ROOM_BOUNDS, ROOM_TIMERS } from '../src/maps';
 import { GUNS, gunStats, gunRarity, SKINS, EMOTES, OUTFITS, GEAR, outfitById, gearById, tryBuy } from '../src/data';
 import * as THREE from 'three';
 let pass=0, fail=0;
@@ -46,7 +45,7 @@ sk=assignSeekers(mk(['hider'],5),2,rng); ok('local hider honored, bots seek',!sk
 sk=assignSeekers(mk(['hider','hider','hider','hider','hider','hider']),2,rng); eq('full lobby all hider still 2 seekers',sk.size,2);
 sk=assignSeekers(mk(['seeker','seeker','seeker','seeker','seeker','seeker']),2,rng); eq('full lobby all seeker capped 2',sk.size,2);
 sk=assignSeekers(mk(['seeker','seeker','hider'],3),2,rng); ok('two seeker picks honored',sk.has('h0')&&sk.has('h1')&&sk.size===2);
-// map logic with fake world (bounds 60 = bigger city)
+// map logic with fake world (bounds 60 = giant bedroom)
 const world:any={bounds:60,colliders:[{minX:8,maxX:18,minZ:13,maxZ:23,h:33},{minX:-2,maxX:2,minZ:8,maxZ:8.4,h:1.15}],streetlights:[new THREE.Vector3(0,4.45,0)]};
 const pos=new THREE.Vector3(100,0,-100); collideCircle(world,pos,0.42);
 ok('bounds clamp x',pos.x<=59.58&&pos.z>=-59.58);
@@ -80,7 +79,7 @@ ok('gfx pixel ratio order', graphicsPreset('low').pixelRatioCap < graphicsPreset
 eq('controls cycle fwd', cycleControls('standard', 1), 'lefthand');
 eq('controls cycle wrap', cycleControls('big', 1), 'standard');
 eq('controls cycle back', cycleControls('standard', -1), 'big');
-// ONE mode, ONE map (Dawud's order): Night Hunt in the bigger city.
+// ONE mode, ONE map (Dawud's order): Night Hunt in the giant bedroom.
 eq('active mode', ACTIVE_MODE, 'nighthunt');
 eq('one playable mode', PLAYABLE_MODES.length, 1);
 eq('playable is nighthunt', PLAYABLE_MODES[0].id, 'nighthunt');
@@ -88,16 +87,20 @@ eq('force oneshot -> nighthunt', forceMode('oneshot'), 'nighthunt');
 eq('force infected -> nighthunt', forceMode('infected'), 'nighthunt');
 eq('force junk -> nighthunt', forceMode('junk'), 'nighthunt');
 eq('force null -> nighthunt', forceMode(null), 'nighthunt');
-eq('nighthunt hunt time bigger city', modeById('nighthunt').huntTime, 240);
+eq('nighthunt hunt time bedroom', modeById('nighthunt').huntTime, 210);
 eq('one playable map', unlockedMaps().length, 1);
-eq('playable map is city', unlockedMaps()[0].id, 'city');
+eq('playable map is room', unlockedMaps()[0].id, 'room');
 eq('dormant maps locked', MAPS.filter(m => m.locked).length, MAPS.length - 1);
-eq('snow id falls back to city', mapById('snow').id, 'city');
-eq('moon id falls back to city', mapById('space').id, 'city');
-eq('unknown map falls back', mapById('nope').id, 'city');
-eq('randomMapId always city rng0', randomMapId(() => 0), 'city');
-eq('randomMapId always city rng1', randomMapId(() => 0.999999), 'city');
-ok('randomMapId always city x1000', Array.from({length:1000},()=>randomMapId(rng)).every(id=>id==='city'));
+eq('snow id falls back to room', mapById('snow').id, 'room');
+eq('moon id falls back to room', mapById('space').id, 'room');
+eq('unknown map falls back', mapById('nope').id, 'room');
+eq('old city id falls back to room', mapById('city').id, 'room');
+eq('randomMapId always room rng0', randomMapId(() => 0), 'room');
+eq('randomMapId always room rng1', randomMapId(() => 0.999999), 'room');
+ok('randomMapId always room x1000', Array.from({length:1000},()=>randomMapId(rng)).every(id=>id==='room'));
+eq('room bounds 60', ROOM_BOUNDS, 60);
+eq('room hide timer 35', ROOM_TIMERS.hideSeconds, 35);
+eq('room hunt timer 210', ROOM_TIMERS.huntSeconds, 210);
 // ---- seeker mystery abilities ----
 eq('6 abilities', ABILITIES.length, 6);
 ok('ability durations sane', ABILITIES.every(a=>a.duration>=0&&a.duration<=10&&a.name.endsWith('!')));
@@ -135,18 +138,7 @@ ok('assign per seeker', assigned.size===2 && [...assigned.values()].every(id=>AB
   ok('ai speed on long leg', shouldAiUseAbility({...base,ability:'speed',sinceContact:0,targetDist:40}));
   ok('ai holds speed on short leg', !shouldAiUseAbility({...base,ability:'speed',sinceContact:0,targetDist:8}));
 }
-// ---- weather ----
-eq('weather clear roll', rollWeather(()=>0.1),'clear');
-eq('weather fog roll', rollWeather(()=>0.6),'fog');
-eq('weather rain roll', rollWeather(()=>0.9),'rain');
-const wCounts: Record<string,number>={};
-for(let i=0;i<30000;i++){const w=rollWeather(rng);wCounts[w]=(wCounts[w]||0)+1;}
-ok('weather mix ~45/27/27', wCounts.clear/30000>0.42&&wCounts.clear/30000<0.48&&wCounts.fog/30000>0.24&&wCounts.rain/30000>0.24);
-ok('fog shortens view', weatherById('fog').fogFar<weatherById('rain').fogFar&&weatherById('rain').fogFar<weatherById('clear').fogFar);
-ok('fog dulls bot vision+glint', weatherById('fog').botVision<0.7&&weatherById('fog').glintDist<weatherById('clear').glintDist);
-eq('weather junk -> clear', weatherById('hail').id,'clear');
-eq('rain off on low', rainCount('low'),0);
-ok('rain scales with tier', rainCount('high')>rainCount('medium')&&rainCount('medium')>0);
+// (no weather tests: weather was removed indoors, Dawud's order)
 // gun stats + rarity
 for (const g of GUNS) {
   const st = gunStats(g);
@@ -271,7 +263,7 @@ ok('drop amount monotonic', rangeDropAmount(0.25) < rangeDropAmount(0.5) && rang
 }
 // ---- AI hider spot scoring ----
 {
-  // Fake city: a dark alley between two buildings vs a lit open road.
+  // Fake room corner: a dark gap between furniture vs a lit open rug.
   const hw: any = {
     bounds: 60,
     colliders: [
@@ -283,11 +275,11 @@ ok('drop amount monotonic', rangeDropAmount(0.25) < rangeDropAmount(0.5) && rang
     streetlights: [new THREE.Vector3(1.1, 4.45, 18), new THREE.Vector3(-18, 4.45, -5.3)],
     seekerSpawn: new THREE.Vector3(0, 0, 55.5),
     hideSpots: [
-      new THREE.Vector3(19, 0, -18),    // dark alley
-      new THREE.Vector3(0, 0, 18),      // lit road by a streetlight
-      new THREE.Vector3(3, 0, 15),      // open road
-      new THREE.Vector3(-19, 0, 24),    // beside a building, dark
-      new THREE.Vector3(19, 0, -30),    // behind the alley buildings
+      new THREE.Vector3(19, 0, -18),    // dark gap behind furniture
+      new THREE.Vector3(0, 0, 18),      // lit rug by a lamp
+      new THREE.Vector3(3, 0, 15),      // open rug
+      new THREE.Vector3(-19, 0, 24),    // beside the dresser, dark
+      new THREE.Vector3(19, 0, -30),    // behind the furniture
       new THREE.Vector3(0, 0, 52),      // right by the seeker range
     ],
   };
@@ -295,13 +287,13 @@ ok('drop amount monotonic', rangeDropAmount(0.25) < rangeDropAmount(0.5) && rang
   const litRoad = scoreHideSpot(hw, hw.hideSpots[1]);
   const openRoad = scoreHideSpot(hw, hw.hideSpots[2]);
   const byRange = scoreHideSpot(hw, hw.hideSpots[5]);
-  ok(`alley beats lit road (${alley.total.toFixed(1)} > ${litRoad.total.toFixed(1)})`, alley.total > litRoad.total + 15);
-  ok('alley beats open road', alley.total > openRoad.total + 15);
-  ok('alley has blocked sightlines', alley.blockedDirs >= 6);
-  ok('lit road is lit', litRoad.lit > 0.5 && alley.lit < 0.2);
+  ok(`dark gap beats lit rug (${alley.total.toFixed(1)} > ${litRoad.total.toFixed(1)})`, alley.total > litRoad.total + 15);
+  ok('dark gap beats open rug', alley.total > openRoad.total + 15);
+  ok('dark gap has blocked sightlines', alley.blockedDirs >= 6);
+  ok('lit rug is lit', litRoad.lit > 0.5 && alley.lit < 0.2);
   ok('spot by seeker range scores low', byRange.total < alley.total - 15);
   const ranked = scoredHideSpots(hw);
-  ok('ranking puts alley first', ranked[0].spot === hw.hideSpots[0]);
+  ok('ranking puts dark gap first', ranked[0].spot === hw.hideSpots[0]);
   ok('ranking puts lit/range spots last', ranked[ranked.length - 1].total < ranked[0].total - 20);
   // picks come from the top tier, spread out, and avoid the threat
   let pickSeed = 987654;
@@ -358,6 +350,56 @@ ok('drop amount monotonic', rangeDropAmount(0.25) < rangeDropAmount(0.5) && rang
   const bp = new THREE.Vector3(200, 0, -200);
   collideCircle(cw, bp, 0.42, 0);
   ok('bounds clamp at 84', bp.x === 84 - 0.42 && bp.z === -(84 - 0.42));
+}
+
+// ---- bedroom physics: collider y0 (walk/shoot under furniture) ----
+{
+  const bw: any = {
+    bounds: 60,
+    colliders: [
+      // shelf board: solid slab y 5.6..6.5 over x 26..56, z -60..-53
+      { minX: 26, maxX: 56, minZ: -60, maxZ: -53, h: 6.5, y0: 5.6 },
+      // mattress: y 3.2..5.4 over the bed footprint
+      { minX: -56, maxX: -34, minZ: -58, maxZ: -28, h: 5.4, y0: 3.2 },
+      // books standing on shelf 1: y 6.5..11.3
+      { minX: 30, maxX: 40, minZ: -59.9, maxZ: -55.3, h: 11.3, y0: 6.5 },
+    ],
+    platforms: [
+      { minX: 27.2, maxX: 54.8, minZ: -59.1, maxZ: -53, topY: 6.5 },   // shelf 1
+      { minX: 27.2, maxX: 54.8, minZ: -59.1, maxZ: -53, topY: 12.5 },  // shelf 2 (same footprint)
+      { minX: -56, maxX: -34, minZ: -58, maxZ: -28, topY: 5.4 },       // bed
+    ],
+    ramps: [], streetlights: [], seekerSpawn: new THREE.Vector3(0, 0, 55.5),
+  };
+  // walk under the shelf board on the floor: not pushed out
+  const under = new THREE.Vector3(41, 0, -56);
+  collideCircle(bw, under, 0.42, 0);
+  ok('walk under shelf board', under.x === 41 && under.z === -56);
+  // walk under the bed: not pushed out
+  const underBed = new THREE.Vector3(-45, 0, -43);
+  collideCircle(bw, underBed, 0.42, 0);
+  ok('walk under bed', underBed.x === -45 && underBed.z === -43);
+  // standing ON shelf 1, the books beside you block; the board below does not
+  const onShelf = new THREE.Vector3(45, 6.5, -57);
+  for (let i = 0; i < 120; i++) { onShelf.x -= 4.9 / 60; collideCircle(bw, onShelf, 0.42, 6.5); }
+  ok('books block on shelf x=' + onShelf.x.toFixed(2), onShelf.x >= 40 + 0.42 - 0.01 && onShelf.x < 42);
+  // shots pass under the shelf board, but the board stops a high shot
+  const lowShot = raycastWorld(bw, new THREE.Vector3(41, 1.5, -46), new THREE.Vector3(0, 0, -1), 30);
+  ok('shot under shelf board flies far d=' + lowShot.toFixed(1), lowShot > 13);
+  const highShot = raycastWorld(bw, new THREE.Vector3(41, 6.05, -46), new THREE.Vector3(0, 0, -1), 30);
+  ok('shelf board blocks high shot d=' + highShot.toFixed(2), Math.abs(highShot - 7) < 0.01);
+  const bookShot = raycastWorld(bw, new THREE.Vector3(35, 8, -46), new THREE.Vector3(0, 0, -1), 30);
+  ok('books block shot d=' + bookShot.toFixed(2), Math.abs(bookShot - 9.3) < 0.01);
+  // stacked platforms: ground depends on where your feet are
+  eq('floor under shelf is 0', groundHeightAt(bw, 45, -56, 0), 0);
+  eq('shelf1 walker stands on shelf1', groundHeightAt(bw, 45, -56, 6.5), 6.5);
+  eq('shelf2 walker stands on shelf2', groundHeightAt(bw, 45, -56, 12.5), 12.5);
+  eq('under-bed walker stands on floor', groundHeightAt(bw, -45, -43, 0), 0);
+  eq('on-bed walker stands on mattress', groundHeightAt(bw, -45, -43, 5.4), 5.4);
+  // hide scoring: under-bed spot is not "inside a collider"
+  const hw2: any = { ...bw, hideSpots: [new THREE.Vector3(-45, 0, -43), new THREE.Vector3(0, 0, 10)] };
+  const underScore = scoreHideSpot(hw2, hw2.hideSpots[0]);
+  ok('under-bed spot not penalized as inside', underScore.total > -50);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
